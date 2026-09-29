@@ -22,6 +22,30 @@ URLS_AREA = {
 }
 PERFIL_CHROME = pasta_dados() / "advwin-chrome-profile"
 
+# Nesta pasta o formulário Ficha-Tempo exige "Parte Representada" (select PRConta) - sem
+# ela o AdvWin não salva. Opções copiadas do próprio campo no AdvWin em 29/09/2026; o texto
+# precisa ser idêntico ao da opção, porque é por ele que lancar_horas() seleciona.
+PASTA_COM_PARTE_REPRESENTADA = "VLF-ADM-0000.01"
+PARTES_REPRESENTADAS = [
+    "Administração (Administrativo/Financeiro)",
+    "Comercial (Captação e propostas)",
+    "Comercial (Consultoria Marketing/Comercial)",
+    "Comercial (Eventos)",
+    "Comercial (Marketing)",
+    "Jurídico (Administrativo)",
+    "Jurídico (Ambiental)",
+    "Jurídico (Arbitragem)",
+    "Jurídico (BackOffice)",
+    "Jurídico (Consultoria)",
+    "Jurídico (Consumidor)",
+    "Jurídico (Contencioso DVB)",
+    "Jurídico (Contencioso LW)",
+    "Jurídico (Contencioso NLE)",
+    "Jurídico (Expatriação)",
+    "Jurídico (Trabalhista)",
+    "Jurídico (Tributário)",
+]
+
 _playwright = None
 _contexto = None
 _autenticado = False
@@ -184,8 +208,12 @@ def _garantir_coluna_acoes_visivel(pagina) -> None:
         _esperar_rede_ociosa(pagina)
 
 
+def exige_parte_representada(pasta: str) -> bool:
+    return pasta.strip().upper() == PASTA_COM_PARTE_REPRESENTADA
+
+
 def lancar_horas(pagina, pasta: str, data: str, descricao: str, horas_texto: str,
-                  area: str = "Trabalhista", cobravel: bool = True) -> None:
+                  area: str = "Trabalhista", cobravel: bool = True, parte_representada: str = "") -> None:
     """Busca a pasta pelo código e lança um registro na aba "Ficha-Tempo".
 
     `pagina` deve vir de pagina_advwin() (sessão já autenticada). `data` no formato
@@ -196,6 +224,8 @@ def lancar_horas(pagina, pasta: str, data: str, descricao: str, horas_texto: str
     mesmo valor (horas cobráveis do card) - decisão confirmada com o usuário. Com
     `cobravel=False` (lançamento retroativo), só "Horas" leva o valor e "Horas Cobráveis"
     vai zerado ("00:00").
+    `parte_representada` (texto de uma opção de PARTES_REPRESENTADAS) só é preenchida se
+    vier - obrigatória no AdvWin para PASTA_COM_PARTE_REPRESENTADA.
     Sequência confirmada ao vivo via Chrome DevTools MCP contra o DOM real autenticado.
     """
     print(f'[advwin] buscando pasta "{pasta}" (área={area}, data={data}, horas={horas_texto})')
@@ -261,9 +291,36 @@ def lancar_horas(pagina, pasta: str, data: str, descricao: str, horas_texto: str
     hhmm = _hhmm(horas_texto)
     quadro.locator('[data-test="TempoSimplificado"]').fill(hhmm)
     quadro.locator('[data-test="Tempo"]').fill(hhmm if cobravel else "00:00")
+    if parte_representada:
+        # <select> escondido pelo select2 (fica 1x1px, conta como visível pro Playwright).
+        # As opções chegam por ajax depois que o formulário abre - select_option espera
+        # a opção existir antes de selecionar.
+        quadro.locator('[data-test="PRConta"]').select_option(label=parte_representada)
+        print(f'[advwin] parte representada: "{parte_representada}"')
     print("[advwin] descrição e horas preenchidas, salvando...")
     quadro.locator('[data-test="button-salvar-e-fechar"]').click()
     print("[advwin] salvar e fechar clicado")
+    # O clique sozinho não prova nada: com campo obrigatório vazio, validaFichaTempoSubmit()
+    # do AdvWin só mostra um alerta e não envia o formulário (era assim que a pasta
+    # VLF-ADM-0000.01 sem Parte Representada aparecia como lançada sem ter salvo). Quem
+    # confirma o salvamento é o modal fechando: a resposta do POST chama closeFramebox().
+    try:
+        pagina.locator("#iframeBox").wait_for(state="hidden", timeout=30000)
+    except Exception:
+        try:
+            faltando = quadro.locator("body").evaluate(
+                """() => [...document.forms['form-ficha-tempo'].querySelectorAll('[required]')]
+                    .filter(c => !c.id.endsWith('_view') && !c.value)
+                    .map(c => (c.closest('[data-campo]') || c).title || c.name)"""
+            )
+        except Exception:
+            faltando = []
+        if faltando:
+            raise RuntimeError("O AdvWin não salvou - campo(s) obrigatório(s) vazio(s): "
+                               + ", ".join(faltando) + ".")
+        raise RuntimeError("O AdvWin não confirmou o salvamento (o formulário continuou aberto). "
+                           "Confira no AdvWin se a hora entrou antes de tentar de novo.")
+    print("[advwin] formulário fechou - ficha-tempo salva")
 
 
 def mensagem_amigavel(erro: Exception) -> str:
@@ -327,6 +384,7 @@ def _demo():
     assert PERFIL_CHROME.name == "advwin-chrome-profile"
     assert URL_DASHBOARD.startswith("https://")
     assert set(URLS_AREA) == {"Trabalhista", "Contencioso"}
+    assert exige_parte_representada(" vlf-adm-0000.01 ") and not exige_parte_representada("VLF-ADM-0000.02")
     assert esta_conectado() is False
     assert verificar_sessao() is False  # sem sessão aberta não tenta falar com o Chrome
     assert re.sub(r"\D", "", "20/08/2026") == "20082026"

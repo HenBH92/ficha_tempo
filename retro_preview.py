@@ -90,7 +90,7 @@ class _LinhaPreview(ctk.CTkFrame):
         linha_pasta = ctk.CTkFrame(bloco_pasta, fg_color="transparent")
         linha_pasta.pack()
         self.cb_pasta = BuscaCombobox(linha_pasta, pastas_favoritas, estrito=False, width=140,
-                                       command=self._atualizar_estrela_pasta)
+                                       command=self._ao_mudar_pasta)
         self.cb_pasta.set(item.pasta)
         self.cb_pasta.pack(side="left")
         self.btn_favoritar_pasta = ctk.CTkButton(linha_pasta, text="", image=icones.icone("estrela", cor=COR_MARCA_LARANJA),
@@ -106,6 +106,25 @@ class _LinhaPreview(ctk.CTkFrame):
         self.label_status = ctk.CTkLabel(self, text="", anchor="w", justify="left",
                                           font=ctk.CTkFont(size=11), text_color=COR_TEXTO_SUAVE)
         self.label_status.pack(fill="x", padx=10, pady=(0, 6))
+
+        # Só empacotada quando a pasta exige (ver _atualizar_parte_representada).
+        self.linha_parte = ctk.CTkFrame(self, fg_color="transparent")
+        ctk.CTkLabel(self.linha_parte, text="Parte representada", font=ctk.CTkFont(size=10),
+                     text_color=COR_TEXTO_SUAVE, anchor="w").pack(anchor="w")
+        self.cb_parte = BuscaCombobox(self.linha_parte, advwin.PARTES_REPRESENTADAS, width=300,
+                                       placeholder_text="Selecione")
+        self.cb_parte.pack(anchor="w")
+        self._atualizar_parte_representada()
+
+    def _atualizar_parte_representada(self) -> None:
+        if advwin.exige_parte_representada(self.cb_pasta.get()):
+            self.linha_parte.pack(fill="x", padx=(38, 8), pady=(0, 2), before=self.label_status)
+        else:
+            self.linha_parte.pack_forget()
+
+    def _ao_mudar_pasta(self) -> None:
+        self._atualizar_estrela_pasta()
+        self._atualizar_parte_representada()
 
     def _atualizar_estrela_pasta(self) -> None:
         ativo = self.cb_pasta.get() in self.pastas_favoritas
@@ -134,14 +153,16 @@ class _LinhaPreview(ctk.CTkFrame):
         return entrada
 
     def valores_editados(self) -> retroativo.LinhaRetroativa:
+        pasta = self.cb_pasta.get().strip()
         return retroativo.LinhaRetroativa(
             linha=self.item.linha,
-            pasta=self.cb_pasta.get().strip(),
+            pasta=pasta,
             data=self.entry_data.get().strip(),
             descricao=self.entry_descricao.get().strip(),
             horas_texto=self.entry_horas.get().strip(),
             advogado=self.advogado_atual,
             cliente=self.item.cliente,
+            parte_representada=self.cb_parte.get() if advwin.exige_parte_representada(pasta) else "",
         )
 
     def marcar_status(self, texto: str, cor: str) -> None:
@@ -316,6 +337,13 @@ class JanelaRetroativa(ctk.CTkToplevel):
         if not incluidas:
             messagebox.showinfo("Lançamento retroativo", "Nenhuma linha marcada para lançar.")
             return
+        sem_parte = [f"Linha {lp.item.linha} ({lp.caminho.name})" for lp in incluidas
+                     if advwin.exige_parte_representada(lp.cb_pasta.get())
+                     and lp.cb_parte.get() not in advwin.PARTES_REPRESENTADAS]
+        if sem_parte:
+            messagebox.showwarning("Parte representada obrigatória",
+                                   "Selecione a Parte representada antes de lançar:\n" + "\n".join(sem_parte))
+            return
         if not messagebox.askyesno(
             "Lançar retroativo",
             f"Isso vai lançar {len(incluidas)} linha(s) no AdvWin, uma de cada vez. "
@@ -338,7 +366,7 @@ class JanelaRetroativa(ctk.CTkToplevel):
             advwin.enfileirar(
                 lambda item=item: advwin.lancar_horas(
                     advwin.pagina_advwin(), item.pasta, item.data, item.descricao, item.horas_texto,
-                    self.area_atual, cobravel=False,
+                    self.area_atual, cobravel=False, parte_representada=item.parte_representada,
                 ),
                 lambda resultado, erro, lp=lp, item=item: self._apos_linha(lp, item, erro),
             )

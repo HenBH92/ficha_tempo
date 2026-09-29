@@ -26,6 +26,7 @@ class LinhaRetroativa:
     horas_texto: str
     advogado: str
     cliente: str
+    parte_representada: str = ""  # não vem da planilha - escolhida na prévia (retro_preview)
 
 
 def _texto_data(valor) -> str:

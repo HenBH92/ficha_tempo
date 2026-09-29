@@ -221,6 +221,56 @@ class InterfaceTests(unittest.TestCase):
             destroy(app)
         ''')
 
+    def test_adm_folder_requires_represented_party_and_sends_it_to_advwin(self):
+        self.run_ui('''
+            app = make_app()
+            app.advogado_atual = "Fulano"
+            parte = main.advwin.PARTES_REPRESENTADAS[0]
+            card = app.cards[0]
+            assert card.linha_parte.winfo_manager() == ""
+            card.cb_pasta.set("VLF-ADM-0000.01")
+            card.cb_pasta._validar_e_fechar()  # mesmo caminho de sair do campo
+            assert card.linha_parte.winfo_manager() == "pack"
+            card.entry_horas_cobraveis.insert(0, "0:15")
+
+            enviados = []
+            def enfileirar(job, *a, **k):
+                enviados.append(job)
+            with patch.object(main.advwin, "enfileirar", side_effect=enfileirar), \
+                 patch.object(main.messagebox, "showwarning") as aviso:
+                card._inserir()
+            assert aviso.called and not enviados
+
+            card.cb_parte.set(parte)
+            with patch.object(main.advwin, "enfileirar", side_effect=enfileirar):
+                card._inserir()
+            assert card.cb_parte.entry.cget("state") == "disabled"
+            app.salvar()
+            timers, *_ = main.estado.carregar_estado()
+            assert timers[0].parte_representada == parte
+
+            # Outra pasta: o campo some e a parte antiga nao vai pro AdvWin.
+            app.novo_card()
+            outro = app.cards[-1]
+            outro.cb_pasta.set("VLF-ADM-0000.01")
+            outro.cb_pasta._validar_e_fechar()
+            outro.cb_parte.set(parte)
+            outro.cb_pasta.set("OUTRA")
+            outro.cb_pasta._validar_e_fechar()
+            assert outro.linha_parte.winfo_manager() == ""
+            with patch.object(main.advwin, "enfileirar", side_effect=enfileirar):
+                outro._inserir()
+
+            assert len(enviados) == 2
+            with patch.object(main.advwin, "pagina_advwin", return_value=None), \
+                 patch.object(main.advwin, "lancar_horas") as lancar:
+                enviados[0]()
+                assert lancar.call_args.kwargs["parte_representada"] == parte, lancar.call_args
+                enviados[1]()
+                assert lancar.call_args.kwargs["parte_representada"] == "", lancar.call_args
+            destroy(app)
+        ''')
+
     def test_launched_card_is_visibly_marked_and_locked(self):
         self.run_ui('''
             app = make_app()

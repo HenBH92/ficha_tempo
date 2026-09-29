@@ -215,7 +215,7 @@ class TimerCard(ctk.CTkFrame):
         linha_pasta = ctk.CTkFrame(bloco_pasta, fg_color="transparent")
         linha_pasta.pack(fill="x")
         self.cb_pasta = BuscaCombobox(linha_pasta, app.pastas_favoritas, estrito=False, placeholder_text="Pasta",
-                                       command=self._atualizar_estrela_pasta)
+                                       command=self._ao_mudar_pasta)
         self.cb_pasta.set(timer.pasta)
         self.cb_pasta.pack(side="left", fill="x", expand=True)
         self.btn_favoritar_pasta = ctk.CTkButton(linha_pasta, text="", image=icones.icone("estrela", cor=COR_MARCA_LARANJA),
@@ -243,6 +243,16 @@ class TimerCard(ctk.CTkFrame):
         )
         self.seg_modulo.set(timer.area if timer.area in advwin.URLS_AREA else app.area_atual)
         self.seg_modulo.pack()
+
+        # Só empacotada quando a pasta exige (ver _atualizar_parte_representada).
+        self.linha_modulo = linha_modulo
+        self.linha_parte = ctk.CTkFrame(self, fg_color="transparent")
+        bloco_parte = _bloco(self.linha_parte, "Parte representada",
+                             "Campo obrigatório no AdvWin para esta pasta - sem ele a hora não é salva.")
+        bloco_parte.pack(fill="x")
+        self.cb_parte = BuscaCombobox(bloco_parte, advwin.PARTES_REPRESENTADAS, placeholder_text="Selecione")
+        self.cb_parte.set(timer.parte_representada)
+        self.cb_parte.pack(fill="x")
 
         linha3 = ctk.CTkFrame(self, fg_color="transparent")
         linha3.pack(fill="x", padx=12, pady=3)
@@ -318,7 +328,7 @@ class TimerCard(ctk.CTkFrame):
             self._marcar_status_advwin(TEXTO_CARD_LANCADO, COR_SUCESSO)
         self._atualizar_aparencia_fixar()
         self._atualizar_cor_card()
-        self._atualizar_estrela_pasta()
+        self._ao_mudar_pasta()
 
     def _atualizar_cor_card(self) -> None:
         if self.timer.inserido:
@@ -356,6 +366,8 @@ class TimerCard(ctk.CTkFrame):
         self.cb_pasta.entry.configure(state=estado_campo)
         self.cb_pasta.btn_seta.configure(state=estado_campo)
         self.btn_favoritar_pasta.configure(state=estado_campo)
+        self.cb_parte.entry.configure(state=estado_campo)
+        self.cb_parte.btn_seta.configure(state=estado_campo)
         self.entry_descricao.entry.configure(state=estado_campo)
         self.btn_salvar_modelo.configure(state=estado_campo)
         self.entry_horas_cobraveis.configure(state=estado_campo)
@@ -379,6 +391,16 @@ class TimerCard(ctk.CTkFrame):
     def _atualizar_estrela_pasta(self) -> None:
         self._estilizar_estrela(self.btn_favoritar_pasta, self.cb_pasta.get() in self.app.pastas_favoritas)
 
+    def _atualizar_parte_representada(self) -> None:
+        if advwin.exige_parte_representada(self.cb_pasta.get()):
+            self.linha_parte.pack(fill="x", padx=12, pady=3, after=self.linha_modulo)
+        else:
+            self.linha_parte.pack_forget()
+
+    def _ao_mudar_pasta(self) -> None:
+        self._atualizar_estrela_pasta()
+        self._atualizar_parte_representada()
+
     def _alternar_favorito_pasta(self) -> None:
         valor = self.cb_pasta.get()
         if not valor:
@@ -397,6 +419,7 @@ class TimerCard(ctk.CTkFrame):
         t.advogado = self.app.advogado_atual
         t.pasta = self.cb_pasta.get()
         t.area = self.seg_modulo.get()
+        t.parte_representada = self.cb_parte.get()
         t.descricao = self.entry_descricao.get()
         t.horas_cobraveis_texto = self.entry_horas_cobraveis.get().strip()
 
@@ -470,6 +493,18 @@ class TimerCard(ctk.CTkFrame):
             if ao_concluir:
                 ao_concluir(False)
             return
+        exige_parte = advwin.exige_parte_representada(t.pasta)
+        if exige_parte and t.parte_representada not in advwin.PARTES_REPRESENTADAS:
+            self._atualizar_parte_representada()
+            if em_lote:
+                self._marcar_status_advwin("✗ Selecione a Parte representada.", COR_PERIGO)
+            else:
+                messagebox.showwarning("Parte representada obrigatória",
+                                       f"A pasta {t.pasta} exige a Parte representada no AdvWin. "
+                                       "Selecione-a no card antes de lançar.")
+            if ao_concluir:
+                ao_concluir(False)
+            return
 
         if t.status != "parado":
             t.parar()
@@ -484,8 +519,10 @@ class TimerCard(ctk.CTkFrame):
         self._definir_campos_travados(True)
         pasta, data, descricao, horas_texto = t.pasta, t.data, t.descricao, t.horas_cobraveis_texto
         area = t.area  # _coletar_campos() acima já leu o seletor de módulo deste card
+        parte = t.parte_representada if exige_parte else ""
         advwin.enfileirar(
-            lambda: advwin.lancar_horas(advwin.pagina_advwin(), pasta, data, descricao, horas_texto, area),
+            lambda: advwin.lancar_horas(advwin.pagina_advwin(), pasta, data, descricao, horas_texto, area,
+                                        parte_representada=parte),
             lambda resultado, erro: self._apos_inserir_advwin_ui(erro, ao_concluir),
             despachar=self.app.agendar_ui,
         )
@@ -563,6 +600,8 @@ class TimerCard(ctk.CTkFrame):
         self.entry_data.insert(0, datetime.now().strftime("%d/%m/%Y"))
         self.seg_modulo.set(self.app.area_atual)
         self.cb_pasta.set("")
+        self.cb_parte.set("")
+        self._atualizar_parte_representada()
         self.entry_descricao.set("")
         self.entry_horas_cobraveis.delete(0, "end")
         self.label_tempo.configure(text=self.timer.elapso_fmt())
@@ -1052,7 +1091,7 @@ class App(ctk.CTk):
 
     def _duplicar_selecionados(self) -> None:
         """Clona cada card marcado logo ao lado do original, copiando só Pasta, Módulo,
-        Descrição e Data - o clone nasce com cronômetro zerado, destravado e não lançado
+        Parte representada, Descrição e Data - o clone nasce com cronômetro zerado, destravado e não lançado
         (defaults do estado.Timer)."""
         if self._encerrando:
             return
@@ -1069,6 +1108,7 @@ class App(ctk.CTk):
                 advogado=self.advogado_atual,
                 pasta=card.cb_pasta.get(),
                 area=card.seg_modulo.get(),
+                parte_representada=card.cb_parte.get(),
                 descricao=card.entry_descricao.get(),
             )
             self._adicionar_card(clone, posicao=self.cards.index(card) + 1, relayout=False)

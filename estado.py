@@ -22,6 +22,7 @@ class Timer:
     cliente: str = ""
     pasta: str = ""
     area: str = ""  # módulo do AdvWin ("Trabalhista"/"Contencioso"); vazio = área padrão do topo
+    parte_representada: str = ""  # só usada quando a pasta exige (advwin.exige_parte_representada)
     descricao: str = ""
     horas_cobraveis_texto: str = ""
     inserido: bool = False  # já lançado no AdvWin e registrado no log local
