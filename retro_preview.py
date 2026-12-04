@@ -2,7 +2,7 @@
 planilhas retroativas (ver retroativo.py) antes de mandar pro AdvWin, com campos
 editáveis e possibilidade de excluir linhas do lote. Sem cronômetro - são horas já
 registradas no passado, só falta lançar."""
-import shutil
+import threading
 from datetime import datetime, timedelta
 from pathlib import Path
 from tkinter import filedialog, messagebox
@@ -20,6 +20,7 @@ from cores import (
     COR_MARCA_LARANJA,
     COR_MARCA_LARANJA_CLARA,
     COR_PERIGO,
+    COR_PERIGO_HOVER,
     COR_PRIMARIA,
     COR_PRIMARIA_HOVER,
     COR_RELOGIO_DIGITO,
@@ -59,6 +60,19 @@ def selecionar_e_ler_varias(parent) -> list[tuple[Path, list[retroativo.LinhaRet
     return resultado
 
 
+def baixar_modelo(parent) -> None:
+    destino = filedialog.asksaveasfilename(
+        parent=parent, title="Salvar planilha modelo", defaultextension=".xlsx",
+        initialfile="planilha_modelo_ficha_tempo.xlsx", filetypes=[("Planilha Excel", "*.xlsx")],
+    )
+    if not destino:
+        return
+    try:
+        retroativo.gerar_modelo(Path(destino))
+    except OSError as e:  # ex.: destino aberto no Excel
+        messagebox.showerror("Planilha modelo", f"Não foi possível salvar a planilha modelo:\n{e}")
+
+
 def _formatar_horas(total: timedelta) -> str:
     minutos = round(total.total_seconds() / 60)
     return f"{minutos // 60}:{minutos % 60:02d}"
@@ -66,12 +80,11 @@ def _formatar_horas(total: timedelta) -> str:
 
 class _LinhaPreview(ctk.CTkFrame):
     def __init__(self, master, caminho: Path, item: retroativo.LinhaRetroativa,
-                 pastas_favoritas: list[str], advogado_atual: str):
+                 pastas_favoritas: list[str]):
         super().__init__(master, corner_radius=8, border_width=1,
                           border_color=COR_BORDA_CARD, fg_color=COR_FUNDO_CARD)
         self.caminho = caminho
         self.item = item
-        self.advogado_atual = advogado_atual
         self.pastas_favoritas = pastas_favoritas
 
         campos = ctk.CTkFrame(self, fg_color="transparent")
@@ -160,7 +173,6 @@ class _LinhaPreview(ctk.CTkFrame):
             data=self.entry_data.get().strip(),
             descricao=self.entry_descricao.get().strip(),
             horas_texto=self.entry_horas.get().strip(),
-            advogado=self.advogado_atual,
             cliente=self.item.cliente,
             parte_representada=self.cb_parte.get() if advwin.exige_parte_representada(pasta) else "",
         )
@@ -177,12 +189,11 @@ class _LinhaPreview(ctk.CTkFrame):
 
 class JanelaRetroativa(ctk.CTkToplevel):
     def __init__(self, master, lotes: list[tuple[Path, list[retroativo.LinhaRetroativa]]],
-                 advogado_atual: str, pastas_favoritas: list[str], area_atual: str = "Trabalhista"):
+                 pastas_favoritas: list[str], area_atual: str = "Trabalhista"):
         super().__init__(master)
         self.title("Lançamento retroativo no AdvWin")
         self.geometry("900x580")
         self._processando = False
-        self.advogado_atual = advogado_atual
         self.pastas_favoritas = pastas_favoritas
         self.area_atual = area_atual
 
@@ -197,9 +208,6 @@ class JanelaRetroativa(ctk.CTkToplevel):
         self.var_selecionar_todas = ctk.BooleanVar(value=True)
         ctk.CTkCheckBox(barra_selecao, text="Selecionar todas", variable=self.var_selecionar_todas,
                          command=self._alternar_selecionar_todas).pack(side="left")
-        ctk.CTkButton(barra_selecao, text="Baixar planilha modelo", height=28, fg_color="transparent",
-                       border_width=1, border_color=COR_PRIMARIA, text_color=COR_PRIMARIA,
-                       command=self._baixar_modelo).pack(side="right")
 
         self.scroll = ctk.CTkScrollableFrame(self, fg_color=("white", "#18181d"))
         self.scroll.pack(fill="both", expand=True, padx=16)
@@ -262,7 +270,7 @@ class JanelaRetroativa(ctk.CTkToplevel):
         for caminho, linhas in lotes:
             self.arquivos.append(caminho)
             for item in linhas:
-                linha_widget = _LinhaPreview(self.scroll, caminho, item, self.pastas_favoritas, self.advogado_atual)
+                linha_widget = _LinhaPreview(self.scroll, caminho, item, self.pastas_favoritas)
                 linha_widget.pack(fill="x", pady=4)
                 linha_widget.var_incluir.trace_add("write", lambda *_: self._recalcular_total())
                 linha_widget.entry_horas.bind("<KeyRelease>", lambda _e: self._recalcular_total())
@@ -288,18 +296,6 @@ class JanelaRetroativa(ctk.CTkToplevel):
         self.label_resumo.configure(text="")
         self.btn_lancar.configure(text="Lançar todas no AdvWin", state="normal")
         self._recalcular_total()
-
-    def _baixar_modelo(self) -> None:
-        destino = filedialog.asksaveasfilename(
-            parent=self, title="Salvar planilha modelo", defaultextension=".xlsx",
-            initialfile="planilha_modelo_ficha_tempo.xlsx", filetypes=[("Planilha Excel", "*.xlsx")],
-        )
-        if not destino:
-            return
-        try:
-            shutil.copy(planilha.CAMINHO_MODELO, destino)
-        except OSError as e:  # ex.: destino aberto no Excel
-            messagebox.showerror("Planilha modelo", f"Não foi possível salvar a planilha modelo:\n{e}")
 
     def _alternar_selecionar_todas(self) -> None:
         valor = self.var_selecionar_todas.get()
@@ -357,9 +353,12 @@ class JanelaRetroativa(ctk.CTkToplevel):
         self._total = len(incluidas)
         self._ok = 0
         self._erros = 0
+        self._cancelados = 0
+        self._cancelar = cancelar = threading.Event()
         self.btn_adicionar.configure(state="disabled")
         self.btn_limpar.configure(state="disabled")
-        self.btn_lancar.configure(state="disabled")
+        self.btn_lancar.configure(text="Abortar lançamento", fg_color=COR_PERIGO, hover_color=COR_PERIGO_HOVER,
+                                  command=self._abortar_lote)
         for lp in incluidas:
             lp.marcar_status("⏳ na fila...", COR_TEXTO_SUAVE)
             item = lp.valores_editados()
@@ -367,9 +366,16 @@ class JanelaRetroativa(ctk.CTkToplevel):
                 lambda item=item: advwin.lancar_horas(
                     advwin.pagina_advwin(), item.pasta, item.data, item.descricao, item.horas_texto,
                     self.area_atual, cobravel=False, parte_representada=item.parte_representada,
+                    cancelado=cancelar.is_set,
                 ),
                 lambda resultado, erro, lp=lp, item=item: self._apos_linha(lp, item, erro),
             )
+
+    def _abortar_lote(self) -> None:
+        """As linhas que ainda não chegaram ao "Salvar" no AdvWin voltam sem lançar; a que já
+        salvou (se houver) segue normal e aparece como lançada."""
+        self._cancelar.set()
+        self.btn_lancar.configure(text="Abortando...", state="disabled")
 
     def _apos_linha(self, lp: _LinhaPreview, item: retroativo.LinhaRetroativa, erro: Exception | None) -> None:
         """Roda na thread de fundo da fila do AdvWin - só a atualização de widgets abaixo
@@ -382,7 +388,7 @@ class JanelaRetroativa(ctk.CTkToplevel):
                 horas = planilha.parse_horas_cobraveis(item.horas_texto) or timedelta()
                 planilha.inserir_linha({
                     "data": datetime.strptime(item.data, "%d/%m/%Y").date(),
-                    "advogado": item.advogado, "cliente": item.cliente, "pasta": item.pasta,
+                    "cliente": item.cliente, "pasta": item.pasta,
                     "descricao": item.descricao, "horas": horas, "horas_cobraveis": timedelta(),
                 }, planilha.CAMINHO_LOG_ADVWIN)
             except Exception:
@@ -397,6 +403,10 @@ class JanelaRetroativa(ctk.CTkToplevel):
                 self.after(0, lp.marcar_status,
                            "⚠ LANÇADO NO ADVWIN, mas não marcado na planilha (feche o arquivo e "
                            "avise antes de reabrir esta planilha - senão duplica)", COR_PERIGO)
+        elif isinstance(erro, advwin.Cancelado):
+            # Nada foi gravado no AdvWin: a planilha fica intacta (linha segue pendente).
+            self._cancelados += 1
+            self.after(0, lp.marcar_status, "⊘ abortado - não lançado", COR_TEXTO_SUAVE)
         else:
             mensagem = advwin.mensagem_amigavel(erro)
             self._marcar_linha_segura(lp.caminho, item, f"Erro: {mensagem}")
@@ -404,7 +414,7 @@ class JanelaRetroativa(ctk.CTkToplevel):
             self.after(0, lp.marcar_status, f"✗ {mensagem}", COR_PERIGO)
 
         self.after(0, self.master._atualizar_botao_advwin)
-        concluidos = self._ok + self._erros
+        concluidos = self._ok + self._erros + self._cancelados
         self.after(0, self._atualizar_resumo, concluidos)
         if concluidos == self._total:
             self.after(0, self._finalizar_lote)
@@ -423,11 +433,14 @@ class JanelaRetroativa(ctk.CTkToplevel):
 
     def _finalizar_lote(self) -> None:
         self._processando = False
-        self.label_resumo.configure(text=f"Concluído: {self._ok} ok, {self._erros} com erro.")
+        abortados = f", {self._cancelados} abortada(s)" if self._cancelados else ""
+        self.label_resumo.configure(text=f"Concluído: {self._ok} ok, {self._erros} com erro{abortados}.")
         self.btn_adicionar.configure(state="normal")
         self.btn_limpar.configure(state="normal")
-        if self._erros:
-            self.btn_lancar.configure(text=f"Tentar novamente ({self._erros})", state="normal")
+        self.btn_lancar.configure(fg_color=COR_PRIMARIA, hover_color=COR_PRIMARIA_HOVER, command=self._confirmar_lote)
+        restantes = self._erros + self._cancelados
+        if restantes:
+            self.btn_lancar.configure(text=f"Tentar novamente ({restantes})", state="normal")
         else:
             self.btn_lancar.configure(text="Lote concluído", state="disabled")
 
@@ -435,7 +448,20 @@ class JanelaRetroativa(ctk.CTkToplevel):
             f"Linha {lp.item.linha} ({lp.caminho.name}) - {lp.cb_pasta.get().strip()}: {lp.label_status.cget('text')}"
             for lp in self._lote_atual
         )
-        messagebox.showinfo(
-            "Lançamento retroativo concluído",
-            f"{self._ok} lançada(s) com sucesso, {self._erros} com erro.\n\n{log}",
-        )
+        if self._cancelados:
+            messagebox.showinfo(
+                "Lançamento abortado",
+                f"{self._ok} lançada(s), {self._erros} com erro, {self._cancelados} abortada(s) sem lançar. "
+                f"Corrija as linhas e lance de novo.\n\n{log}",
+            )
+        elif self._erros:  # mesmo alerta de erro do lançamento normal do card
+            messagebox.showerror(
+                "AdvWin",
+                f"Não foi possível lançar no AdvWin {self._erros} de {self._total} linha(s) "
+                f"({self._ok} lançada(s) com sucesso).\n\n{log}",
+            )
+        else:
+            messagebox.showinfo(
+                "Lançamento retroativo concluído",
+                f"{self._ok} lançada(s) com sucesso.\n\n{log}",
+            )

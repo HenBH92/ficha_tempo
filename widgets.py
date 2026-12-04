@@ -283,6 +283,13 @@ class DescricaoModeloEntry(BuscaCombobox):
         super()._construir_popup()
         for i, linha in enumerate(self._linhas):
             linha.bind("<Button-3>", lambda e, i=i: self._remover_clicado(self._topo + i))
+            # "×" visível em cada sugestão: só o botão direito, ninguém descobria como excluir.
+            excluir = ctk.CTkButton(linha, text="×", width=22, height=22, corner_radius=6,
+                                    fg_color="transparent", text_color=COR_TEXTO_SUAVE,
+                                    hover_color=COR_HOVER_NEUTRO, font=ctk.CTkFont(size=14, weight="bold"),
+                                    command=lambda i=i: self._remover_clicado(self._topo + i))
+            excluir.place(relx=1.0, rely=0.5, x=-4, anchor="e")
+            Tooltip(excluir, "Excluir este modelo salvo", lado="direita")
 
     def _completar(self, event):
         if self._aberto and self._itens:
@@ -294,6 +301,9 @@ class DescricaoModeloEntry(BuscaCombobox):
         if not 0 <= indice < len(self._itens):
             return
         item = self._itens[indice]
+        if self._job_focus_out is not None:  # o clique no "×" tira o foco do campo
+            self.after_cancel(self._job_focus_out)
+            self._job_focus_out = None
         if messagebox.askyesno("Remover modelo", f'Remover o modelo "{item}"?'):
             self.opcoes[:] = modelos.remover_modelo(item)
             self._esconder_popup()

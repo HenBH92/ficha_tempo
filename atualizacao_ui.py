@@ -13,6 +13,62 @@ from reinicio import ReinicioSeguro
 log = logging.getLogger(__name__)
 
 
+def atualizar_ao_abrir(servico=None) -> None:
+    """Na abertura, antes de montar a interface (ainda sem cronômetro, sessão do AdvWin ou
+    prévia aberta - nada a salvar nem interromper): havendo versão nova, baixa e instala sem
+    perguntar e o programa reabre sozinho. Sem versão nova, sem rede ou fora da versão
+    instalada, só segue a abertura normal."""
+    servico = servico or ServicoAtualizacao()
+    try:
+        nova = servico.verificar(manual=True)  # manual: "Ignorar esta versão" não vale aqui
+    except Exception:
+        log.info("Verificação na abertura indisponível; abrindo normalmente.", exc_info=True)
+        return
+    if nova is None:
+        return
+
+    import tkinter as tk
+    from tkinter import ttk
+    janela = tk.Tk()
+    janela.title("Ficha Tempo VLF")
+    janela.resizable(False, False)
+    janela.protocol("WM_DELETE_WINDOW", lambda: None)  # não dá para fechar no meio
+    tk.Label(janela, text=f"Atualizando para a versão {nova.versao}...\n"
+                          "O programa abre sozinho ao terminar.", padx=24, pady=16).pack()
+    barra = ttk.Progressbar(janela, length=320, maximum=100)
+    barra.pack(padx=24, pady=(0, 20))
+    estado: dict = {"progresso": 0}
+
+    def baixar():
+        try:
+            servico.baixar(nova, lambda valor: estado.__setitem__("progresso", valor))
+        except Exception as exc:
+            estado["erro"] = exc
+        estado["fim"] = True
+
+    def acompanhar():
+        barra["value"] = max(0, min(100, estado["progresso"]))
+        if "fim" in estado:
+            janela.quit()
+        else:
+            janela.after(100, acompanhar)
+
+    threading.Thread(target=baixar, name="atualizador", daemon=True).start()
+    janela.after(100, acompanhar)  # via after: um quit() antes do mainloop não teria efeito
+    janela.mainloop()
+    janela.destroy()
+    if "erro" in estado:
+        log.error("Download na abertura falhou; abrindo normalmente.", exc_info=estado["erro"])
+        return
+    try:
+        servico.preparar_instalacao(nova, silent=True)
+    except Exception:
+        log.exception("Não foi possível aplicar a atualização na abertura; abrindo normalmente.")
+        return
+    log.info("Versão %s baixada; encerrando para instalar e reabrir.", nova.versao)
+    raise SystemExit(0)
+
+
 class ControladorAtualizacao:
     def __init__(self, app, advwin, servico=None):
         self.app = app

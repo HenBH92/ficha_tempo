@@ -200,7 +200,7 @@ class InterfaceTests(unittest.TestCase):
             app.cards[-1].seg_modulo.set("Trabalhista")
 
             app.salvar()
-            timers, _, padrao, _, _ = main.estado.carregar_estado()
+            timers, padrao, _, _ = main.estado.carregar_estado()
             assert [t.area for t in timers] == ["Contencioso", "Contencioso", "Trabalhista"], [t.area for t in timers]
             assert padrao == "Contencioso"
 
@@ -209,7 +209,6 @@ class InterfaceTests(unittest.TestCase):
             app.cards[-1].entry_horas_cobraveis.delete(0, "end")
             app.cards[-1].entry_horas_cobraveis.insert(0, "0:15")
             app.cards[-1].cb_pasta.set("PASTA-TESTE")
-            app.advogado_atual = "Fulano"
             with patch.object(main.advwin, "enfileirar",
                               side_effect=lambda job, *a, **k: enviados.append(job)):
                 app.cards[-1]._inserir()
@@ -224,7 +223,6 @@ class InterfaceTests(unittest.TestCase):
     def test_adm_folder_requires_represented_party_and_sends_it_to_advwin(self):
         self.run_ui('''
             app = make_app()
-            app.advogado_atual = "Fulano"
             parte = main.advwin.PARTES_REPRESENTADAS[0]
             card = app.cards[0]
             assert card.linha_parte.winfo_manager() == ""
@@ -327,7 +325,7 @@ class InterfaceTests(unittest.TestCase):
 
             app.var_miniatura.set(True)
             app.salvar()
-            assert main.estado.carregar_estado()[3] is True
+            assert main.estado.carregar_estado()[2] is True
 
             app.novo_card()
             segundo = app.cards[-1]
@@ -367,7 +365,7 @@ class InterfaceTests(unittest.TestCase):
             assert j.winfo_width() > largura0 * 1.3
             assert abs(j.winfo_x() + j.winfo_width() - direita0) <= 1
             assert abs(j.winfo_y() + j.winfo_height() - base0) <= 1
-            assert main.estado.carregar_estado()[4] == 1.5
+            assert main.estado.carregar_estado()[3] == 1.5
             meio = SimpleNamespace(x_root=j.winfo_rootx() + j.winfo_width() // 2,
                                    y_root=j.winfo_rooty() + j.winfo_height() // 2)
             mini._ao_mover_mouse(meio)
@@ -423,7 +421,7 @@ class InterfaceTests(unittest.TestCase):
                 pump(app, lambda: close.called)
                 assert manager.aplicacoes == 1
             assert main.estado.retomada_pendente()
-            timers, _, _, _, _ = main.estado.carregar_estado()
+            timers, _, _, _ = main.estado.carregar_estado()
             assert len(timers) == 2
             assert timers[0].status == "pausado" and timers[0].acumulado_s >= 420
             assert timers[0].horas_cobraveis_texto == "3:45"

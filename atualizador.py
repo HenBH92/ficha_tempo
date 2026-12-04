@@ -1,4 +1,5 @@
-"""Atualizações opcionais: consulta, download e aplicação são ações separadas."""
+"""Atualizações: consulta, download e aplicação são ações separadas (na abertura do
+programa as três rodam em sequência, sem perguntar - ver atualizacao_ui.atualizar_ao_abrir)."""
 import json
 import logging
 import re
@@ -117,7 +118,7 @@ class ServicoAtualizacao:
             self.gerente.download_updates(nova.pacote, progress_callback=progresso)
             nova.baixada = True
 
-    def preparar_instalacao(self, nova):
+    def preparar_instalacao(self, nova, silent=False):
         if not nova.baixada:
             raise RuntimeError("A atualização ainda não terminou de baixar.")
-        self.gerente.wait_exit_then_apply_updates(nova.pacote, silent=False, restart=True)
+        self.gerente.wait_exit_then_apply_updates(nova.pacote, silent=silent, restart=True)

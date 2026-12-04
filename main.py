@@ -10,6 +10,7 @@ if __name__ == "__main__":
 import ctypes
 import math
 import queue
+import threading
 from datetime import datetime, timedelta
 from tkinter import messagebox
 
@@ -27,7 +28,7 @@ import planilha
 import relatos
 import retro_preview
 from caminhos import pasta_recursos, VERSAO
-from atualizacao_ui import ControladorAtualizacao
+from atualizacao_ui import ControladorAtualizacao, atualizar_ao_abrir
 from cores import (
     COR_BORDA_CARD,
     COR_CARD_INSERIDO,
@@ -310,7 +311,10 @@ class TimerCard(ctk.CTkFrame):
         self.btn_inserir = ctk.CTkButton(linha5, text="", image=icones.icone("inserir", cor="white"), width=32,
                                           fg_color=COR_SUCESSO, hover_color=COR_SUCESSO_HOVER, command=self._inserir)
         self.btn_inserir.pack(side="left", padx=2)
-        Tooltip(self.btn_inserir, "Inserir no AdvWin")
+        # Enquanto o lançamento está na fila/em voo, o mesmo botão vira "abortar".
+        self._cancelar_insercao: threading.Event | None = None
+        Tooltip(self.btn_inserir, lambda: "Abortar lançamento (só antes de salvar no AdvWin)"
+                if self._cancelar_insercao else "Inserir no AdvWin")
         self.btn_remover = ctk.CTkButton(linha5, text="", image=icones.icone("remover", cor=COR_PERIGO), width=32,
                                           fg_color="transparent", border_width=1, border_color=COR_PERIGO,
                                           hover_color=COR_PERIGO_HOVER, command=self._remover)
@@ -416,7 +420,6 @@ class TimerCard(ctk.CTkFrame):
     def _coletar_campos(self) -> None:
         t = self.timer
         t.data = self.entry_data.get().strip()
-        t.advogado = self.app.advogado_atual
         t.pasta = self.cb_pasta.get()
         t.area = self.seg_modulo.get()
         t.parte_representada = self.cb_parte.get()
@@ -468,10 +471,6 @@ class TimerCard(ctk.CTkFrame):
             return
         em_lote = ao_concluir is not None
         self._marcar_status_advwin("", COR_TEXTO_SUAVE)
-        if not self.app.advogado_valido():
-            if ao_concluir:
-                ao_concluir(False)
-            return
 
         self._coletar_campos()
         t = self.timer
@@ -515,27 +514,44 @@ class TimerCard(ctk.CTkFrame):
         self._atualizar_cor_card()
         self.app.salvar()
 
-        self.btn_inserir.configure(text="⏳", image=None, state="disabled")
+        self._cancelar_insercao = cancelar = threading.Event()
+        self.btn_inserir.configure(text="✕", image=None, state="normal", fg_color=COR_PERIGO,
+                                    hover_color=COR_PERIGO_HOVER, command=self.abortar_insercao)
+        self._marcar_status_advwin("⏳ Lançando no AdvWin... (✕ aborta)", COR_TEXTO_SUAVE)
         self._definir_campos_travados(True)
         pasta, data, descricao, horas_texto = t.pasta, t.data, t.descricao, t.horas_cobraveis_texto
         area = t.area  # _coletar_campos() acima já leu o seletor de módulo deste card
         parte = t.parte_representada if exige_parte else ""
         advwin.enfileirar(
             lambda: advwin.lancar_horas(advwin.pagina_advwin(), pasta, data, descricao, horas_texto, area,
-                                        parte_representada=parte),
+                                        parte_representada=parte, cancelado=cancelar.is_set),
             lambda resultado, erro: self._apos_inserir_advwin_ui(erro, ao_concluir),
             despachar=self.app.agendar_ui,
         )
+
+    def abortar_insercao(self) -> None:
+        """Pede para abortar o lançamento em andamento. Só tem efeito até o clique em
+        "Salvar" no AdvWin - depois disso o resultado real chega por _apos_inserir_advwin_ui."""
+        if self._cancelar_insercao is None or self._cancelar_insercao.is_set():
+            return
+        self._cancelar_insercao.set()
+        self.btn_inserir.configure(text="⏳", state="disabled")
+        self._marcar_status_advwin("Abortando...", COR_TEXTO_SUAVE)
 
     def _apos_inserir_advwin(self, erro, ao_concluir) -> None:
         self.after(0, lambda: self._apos_inserir_advwin_ui(erro, ao_concluir))
 
     def _apos_inserir_advwin_ui(self, erro: Exception | None, ao_concluir=None) -> None:
+        self._cancelar_insercao = None
+        self.btn_inserir.configure(fg_color=COR_SUCESSO, hover_color=COR_SUCESSO_HOVER, command=self._inserir)
         if erro is not None:
             self.btn_inserir.configure(text="", image=icones.icone("inserir", cor="white"), state="normal")
             self._definir_campos_travados(False)
             mensagem = advwin.mensagem_amigavel(erro)
-            if ao_concluir:
+            if isinstance(erro, advwin.Cancelado):
+                # Pedido do próprio usuário: sem popup, o card fica liberado para corrigir.
+                self._marcar_status_advwin(f"⊘ {mensagem}", COR_TEXTO_SUAVE)
+            elif ao_concluir:
                 self._marcar_status_advwin(f"✗ {mensagem}", COR_PERIGO)
             else:
                 messagebox.showerror("AdvWin", f"Não foi possível lançar no AdvWin:\n{mensagem}")
@@ -554,7 +570,6 @@ class TimerCard(ctk.CTkFrame):
             horas_cobraveis = timedelta(minutes=_minutos_cobraveis(t.elapso_s()))
         planilha.inserir_linha({
             "data": data_obj,
-            "advogado": t.advogado,
             "cliente": t.cliente,
             "pasta": t.pasta,
             "descricao": t.descricao,
@@ -641,8 +656,7 @@ class App(ctk.CTk):
         self.modelos_descricao = modelos.carregar_modelos()
         self.pastas_favoritas = favoritos.carregar_pastas()
 
-        timers, advogado_atual, area_atual, miniatura_ao_minimizar, escala_miniatura = estado.carregar_estado()
-        self.advogado_atual = advogado_atual
+        timers, area_atual, miniatura_ao_minimizar, escala_miniatura = estado.carregar_estado()
         self.escala_miniatura = escala_miniatura
         # estado.json é editável na mão: um módulo desconhecido aqui viraria KeyError em
         # advwin.lancar_horas(), então cai no padrão em vez de propagar.
@@ -685,20 +699,8 @@ class App(ctk.CTk):
             ctk.CTkLabel(titulo_frame, text="VLF Advogados", font=ctk.CTkFont(size=20, weight="bold"),
                          text_color=COR_PRIMARIA).pack(anchor="w")
 
-        advogado_frame = ctk.CTkFrame(linha_titulo, fg_color="transparent")
-        advogado_frame.pack(side="left", fill="x", expand=True, padx=(30, 0))
-
-        linha_advogado = ctk.CTkFrame(advogado_frame, fg_color="transparent")
-        linha_advogado.pack(side="top", fill="x")
-        ctk.CTkLabel(linha_advogado, text="Advogado responsável: *", text_color=COR_TEXTO_SUAVE).pack(side="left", padx=(0, 10))
-        self.cb_advogado_geral = BuscaCombobox(
-            linha_advogado, self.listas["Advogado"], placeholder_text="Seu nome", command=self._advogado_mudou
-        )
-        self.cb_advogado_geral.set(advogado_atual)
-        self.cb_advogado_geral.pack(side="left", fill="x", expand=True)
-
-        linha_area = ctk.CTkFrame(advogado_frame, fg_color="transparent")
-        linha_area.pack(side="top", fill="x", pady=(6, 0))
+        linha_area = ctk.CTkFrame(linha_titulo, fg_color="transparent")
+        linha_area.pack(side="left", fill="x", expand=True, padx=(30, 0))
         # Tooltip vai no rótulo: CTkSegmentedButton não implementa bind().
         rotulo_area = ctk.CTkLabel(linha_area, text="Módulo padrão:", text_color=COR_TEXTO_SUAVE)
         rotulo_area.pack(side="left", padx=(0, 10))
@@ -745,10 +747,22 @@ class App(ctk.CTk):
         FONTE_BOTAO = ctk.CTkFont(size=13, weight="bold")
         FONTE_BOTAO_SECUNDARIO = ctk.CTkFont(size=12)
 
-        linha_acoes.adicionar(ctk.CTkButton(
-            linha_acoes, text="+ Novo cronômetro", width=170, height=40, font=FONTE_BOTAO,
+        # Coluna própria: "Baixar planilha modelo" fica logo abaixo de "+ Novo cronômetro"
+        # (a barra fluida só alinha itens lado a lado).
+        coluna_novo = ctk.CTkFrame(linha_acoes, fg_color="transparent")
+        ctk.CTkButton(
+            coluna_novo, text="+ Novo cronômetro", width=170, height=40, font=FONTE_BOTAO,
             fg_color=COR_PRIMARIA, text_color="white",
-            hover_color=COR_PRIMARIA_HOVER, command=self.novo_card))
+            hover_color=COR_PRIMARIA_HOVER, command=self.novo_card).pack()
+        btn_baixar_modelo = ctk.CTkButton(
+            coluna_novo, text="Baixar planilha modelo", width=170, height=24, font=FONTE_BOTAO_SECUNDARIO,
+            fg_color="transparent", text_color=COR_PRIMARIA, hover_color="white",
+            command=lambda: retro_preview.baixar_modelo(self))
+        btn_baixar_modelo.pack(pady=(4, 0))
+        Tooltip(btn_baixar_modelo,
+                "Planilha para preencher horas passadas (Data, Pasta, Descrição, Horas) e "
+                "depois lançar pelo botão \"Lançar retroativo (planilha)\".")
+        linha_acoes.adicionar(coluna_novo)
         self.var_selecionar_todos = ctk.BooleanVar(value=False)
         linha_acoes.adicionar(ctk.CTkCheckBox(
             linha_acoes, text="Selecionar todos", width=145, height=32, font=FONTE_BOTAO_SECUNDARIO,
@@ -937,19 +951,9 @@ class App(ctk.CTk):
     def _atualizar_total_horas(self) -> None:
         self.label_total_horas.configure(text=_fmt_relogio_total(self._total_horas_hoje_s()))
 
-    def _advogado_mudou(self) -> None:
-        self.advogado_atual = self.cb_advogado_geral.get()
-        self.salvar()
-
     def _area_mudou(self, valor: str) -> None:
         self.area_atual = valor
         self.salvar()
-
-    def advogado_valido(self) -> bool:
-        if not self.advogado_atual:
-            messagebox.showwarning("Advogado obrigatório", "Selecione o advogado responsável antes de continuar.")
-            return False
-        return True
 
     def _limpar_tudo(self) -> None:
         if not messagebox.askyesno(
@@ -963,10 +967,10 @@ class App(ctk.CTk):
         self._atualizar_barra_selecao()
         self.salvar()
 
-    def _excluir_tudo(self) -> None:
-        if not messagebox.askyesno(
+    def _excluir_tudo(self, confirmar: bool = True) -> None:
+        if confirmar and not messagebox.askyesno(
             "Excluir tudo",
-            "Isso exclui todos os cronômetros da tela (mantendo apenas o advogado selecionado). "
+            "Isso exclui todos os cronômetros da tela. "
             "Essa ação não pode ser desfeita. Continuar?",
             icon="warning",
         ):
@@ -1032,12 +1036,12 @@ class App(ctk.CTk):
     def _lancar_retroativo(self) -> None:
         """Lê uma ou mais cópias preenchidas da planilha de modelo e abre a prévia editável
         (retro_preview.JanelaRetroativa) antes de lançar qualquer coisa no AdvWin."""
-        if self._encerrando or not self.advogado_valido():
+        if self._encerrando:
             return
         lotes = retro_preview.selecionar_e_ler_varias(self)
         if not lotes:
             return
-        retro_preview.JanelaRetroativa(self, lotes, self.advogado_atual, self.pastas_favoritas, self.area_atual)
+        retro_preview.JanelaRetroativa(self, lotes, self.pastas_favoritas, self.area_atual)
 
     def abrir_relato(self) -> None:
         """Relato de problema/sugestão, entregue pelo próprio app (ver relatos.py)."""
@@ -1050,7 +1054,6 @@ class App(ctk.CTk):
             janela.focus_force()
             return
         relatos.JanelaRelato(self, {
-            "advogado": self.advogado_atual or "(não escolhido)",
             "modulo_padrao": self.area_atual,
             "cards_abertos": len(self.cards),
             "advwin_conectado": advwin.esta_conectado(),
@@ -1105,7 +1108,6 @@ class App(ctk.CTk):
             # chegou no Timer.
             clone = estado.Timer(
                 data=card.entry_data.get().strip(),
-                advogado=self.advogado_atual,
                 pasta=card.cb_pasta.get(),
                 area=card.seg_modulo.get(),
                 parte_representada=card.cb_parte.get(),
@@ -1183,7 +1185,7 @@ class App(ctk.CTk):
         self.btn_tema.configure(image=icones.icone("sol" if novo_modo == "Dark" else "lua", cor=COR_ICONE_NEUTRO))
 
     def _inserir_todos(self) -> None:
-        if self._encerrando or not self.advogado_valido():
+        if self._encerrando:
             return
         pendentes = [c for c in self.cards if not c.timer.inserido]
         if not pendentes:
@@ -1192,21 +1194,43 @@ class App(ctk.CTk):
         self._lote_total = len(pendentes)
         self._lote_concluidos = 0
         self._lote_erros = 0
-        self.btn_inserir_todos.configure(text=f"Lançando... 0/{self._lote_total}", state="disabled")
+        self._lote_abortado = False
+        self.btn_inserir_todos.configure(text=f"Lançando... 0/{self._lote_total} · clique para abortar",
+                                          fg_color=COR_PERIGO, hover_color=COR_PERIGO_HOVER,
+                                          command=self._abortar_lote)
         for card in pendentes:
             card._inserir(self._apos_item_lote)
+
+    def _abortar_lote(self) -> None:
+        """Aborta os cards do lote que ainda não chegaram ao "Salvar" no AdvWin."""
+        self._lote_abortado = True
+        self.btn_inserir_todos.configure(text="Abortando...", state="disabled")
+        for card in self._lote_pendentes:
+            card.abortar_insercao()
 
     def _apos_item_lote(self, sucesso: bool) -> None:
         self._lote_concluidos += 1
         if not sucesso:
             self._lote_erros += 1
         if self._lote_concluidos < self._lote_total:
-            texto = f"Lançando... {self._lote_concluidos}/{self._lote_total}"
-            if self._lote_erros:
-                texto += f" ({self._lote_erros} com erro)"
-            self.btn_inserir_todos.configure(text=texto)
+            if not self._lote_abortado:
+                texto = f"Lançando... {self._lote_concluidos}/{self._lote_total}"
+                if self._lote_erros:
+                    texto += f" ({self._lote_erros} com erro)"
+                self.btn_inserir_todos.configure(text=texto + " · clique para abortar")
         else:
-            self.btn_inserir_todos.configure(text="Lançar todas no AdvWin", state="normal")
+            self.btn_inserir_todos.configure(text="Lançar todas no AdvWin", state="normal", fg_color=COR_PRIMARIA,
+                                              hover_color=COR_PRIMARIA_HOVER, command=self._inserir_todos)
+            if self._lote_abortado:
+                # Abortado para corrigir: só o resumo, sem oferecer excluir os cronômetros.
+                lancados = sum(c.timer.inserido for c in self._lote_pendentes)
+                log = "\n".join(
+                    f"{c.cb_pasta.get().strip() or '(sem pasta)'}: {c.label_status_advwin.cget('text') or '✓ lançado'}"
+                    for c in self._lote_pendentes
+                )
+                messagebox.showinfo("Lançamento abortado",
+                                    f"{lancados} de {self._lote_total} lançada(s) antes de abortar.\n\n{log}")
+                return
             if self._lote_erros:
                 log = "\n".join(
                     f"{c.cb_pasta.get().strip() or '(sem pasta)'}: {c.label_status_advwin.cget('text') or '✓ lançado'}"
@@ -1216,7 +1240,15 @@ class App(ctk.CTk):
                             f"{self._lote_erros} com erro.\n\n{log}")
             else:
                 mensagem = f"{self._lote_total} lançada(s) com sucesso."
-            messagebox.showinfo("Lançamento no AdvWin concluído", mensagem)
+            aviso_erro = " (inclusive os que deram erro)" if self._lote_erros else ""
+            if messagebox.askyesno(
+                "Lançamento no AdvWin concluído",
+                f"{mensagem}\n\nExcluir todos os cronômetros da tela{aviso_erro}? "
+                "Os fixados são mantidos. Essa ação não pode ser desfeita.",
+                icon="warning" if self._lote_erros else "info",
+                default="no" if self._lote_erros else "yes",
+            ):
+                self._excluir_tudo(confirmar=False)
 
     def remover_card(self, card: TimerCard) -> None:
         self.cards.remove(card)
@@ -1228,7 +1260,7 @@ class App(ctk.CTk):
     def salvar(self, retomada_atualizacao=False) -> None:
         for card in self.cards:
             card._coletar_campos()
-        estado.salvar_estado([c.timer for c in self.cards], self.advogado_atual, self.area_atual,
+        estado.salvar_estado([c.timer for c in self.cards], self.area_atual,
                              retomada_atualizacao=retomada_atualizacao, miniatura=self.var_miniatura.get(),
                              escala_miniatura=self.escala_miniatura)
         self.label_salvo.configure(text=f"Salvo às {datetime.now().strftime('%H:%M')}")
@@ -1321,4 +1353,5 @@ if __name__ == "__main__":
     # so troca o icone do titulo/Alt+Tab; quem manda no icone da taskbar e o
     # AppUserModelID do processo).
     ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("VLFAdvogados.FichaTempo")
+    atualizar_ao_abrir()  # havendo versão nova, instala e reabre (não volta daqui)
     App().mainloop()

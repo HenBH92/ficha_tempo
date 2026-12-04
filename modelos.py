@@ -37,7 +37,12 @@ def remover_modelo(texto: str) -> list[str]:
 
 def _demo():
     import os
+    import tempfile
+    from pathlib import Path
 
+    # Arquivo temporário: o real (APPDATA) tem os modelos salvos do usuário e não pode ser apagado.
+    global ARQUIVO_MODELOS
+    ARQUIVO_MODELOS = Path(tempfile.gettempdir()) / "ficha_tempo_modelos_teste.json"
     if ARQUIVO_MODELOS.exists():
         os.remove(ARQUIVO_MODELOS)
 

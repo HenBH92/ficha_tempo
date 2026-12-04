@@ -212,8 +212,22 @@ def exige_parte_representada(pasta: str) -> bool:
     return pasta.strip().upper() == PASTA_COM_PARTE_REPRESENTADA
 
 
+class Cancelado(Exception):
+    """O usuário abortou o lançamento antes do clique em "Salvar" - nada foi gravado no AdvWin."""
+
+    def __init__(self):
+        super().__init__("Lançamento abortado - nada foi gravado no AdvWin.")
+
+
+def _checar_cancelamento(cancelado) -> None:
+    if cancelado is not None and cancelado():
+        print("[advwin] lançamento abortado pelo usuário")
+        raise Cancelado()
+
+
 def lancar_horas(pagina, pasta: str, data: str, descricao: str, horas_texto: str,
-                  area: str = "Trabalhista", cobravel: bool = True, parte_representada: str = "") -> None:
+                  area: str = "Trabalhista", cobravel: bool = True, parte_representada: str = "",
+                  cancelado=None) -> None:
     """Busca a pasta pelo código e lança um registro na aba "Ficha-Tempo".
 
     `pagina` deve vir de pagina_advwin() (sessão já autenticada). `data` no formato
@@ -226,8 +240,12 @@ def lancar_horas(pagina, pasta: str, data: str, descricao: str, horas_texto: str
     vai zerado ("00:00").
     `parte_representada` (texto de uma opção de PARTES_REPRESENTADAS) só é preenchida se
     vier - obrigatória no AdvWin para PASTA_COM_PARTE_REPRESENTADA.
+    `cancelado` (função sem argumentos -> bool) é consultada até o clique em "Salvar e
+    fechar"; se devolver True levanta Cancelado sem gravar nada. Depois do clique não há
+    mais como abortar - o lançamento segue e o resultado real é informado.
     Sequência confirmada ao vivo via Chrome DevTools MCP contra o DOM real autenticado.
     """
+    _checar_cancelamento(cancelado)
     print(f'[advwin] buscando pasta "{pasta}" (área={area}, data={data}, horas={horas_texto})')
     pagina.goto(URLS_AREA[area])
     _esperar_rede_ociosa(pagina)
@@ -271,6 +289,7 @@ def lancar_horas(pagina, pasta: str, data: str, descricao: str, horas_texto: str
         raise RuntimeError(f'Nenhuma pasta encontrada para "{pasta}" no AdvWin.')
     if total > 1:
         raise RuntimeError(f'{total} pastas encontradas para "{pasta}" no AdvWin - confira o código da pasta.')
+    _checar_cancelamento(cancelado)
     links_ficha_tempo.click()
     print("[advwin] pasta aberta, preenchendo ficha-tempo...")
 
@@ -297,6 +316,9 @@ def lancar_horas(pagina, pasta: str, data: str, descricao: str, horas_texto: str
         # a opção existir antes de selecionar.
         quadro.locator('[data-test="PRConta"]').select_option(label=parte_representada)
         print(f'[advwin] parte representada: "{parte_representada}"')
+    # Último ponto de abortar: o formulário aberto e não salvo é descartado pelo goto do
+    # próximo lançamento (mesmo caminho dos erros de validação acima).
+    _checar_cancelamento(cancelado)
     print("[advwin] descrição e horas preenchidas, salvando...")
     quadro.locator('[data-test="button-salvar-e-fechar"]').click()
     print("[advwin] salvar e fechar clicado")
@@ -387,6 +409,11 @@ def _demo():
     assert exige_parte_representada(" vlf-adm-0000.01 ") and not exige_parte_representada("VLF-ADM-0000.02")
     assert esta_conectado() is False
     assert verificar_sessao() is False  # sem sessão aberta não tenta falar com o Chrome
+    try:  # abortado antes de começar: não toca na página (None) e levanta Cancelado
+        lancar_horas(None, "X", "01/01/2026", "", "0:15", cancelado=lambda: True)
+        raise AssertionError("deveria ter levantado Cancelado")
+    except Cancelado as e:
+        assert "nada foi gravado" in mensagem_amigavel(e)
     assert re.sub(r"\D", "", "20/08/2026") == "20082026"
     assert _hhmm("0:15") == "00:15"
     assert _hhmm("1:05") == "01:05"

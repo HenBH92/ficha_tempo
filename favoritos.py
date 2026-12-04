@@ -50,7 +50,12 @@ def alternar_cliente(valor: str) -> list[str]:
 
 def _demo():
     import os
+    import tempfile
+    from pathlib import Path
 
+    # Arquivo temporário: o real (APPDATA) tem os favoritos do usuário e não pode ser apagado.
+    global ARQUIVO_FAVORITOS
+    ARQUIVO_FAVORITOS = Path(tempfile.gettempdir()) / "ficha_tempo_favoritos_teste.json"
     if ARQUIVO_FAVORITOS.exists():
         os.remove(ARQUIVO_FAVORITOS)
 

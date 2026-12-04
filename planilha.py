@@ -12,7 +12,7 @@ from caminhos import pasta_dados, pasta_recursos
 CAMINHO_MODELO = pasta_recursos() / "aquivo_modelo.xlsx"
 CAMINHO_LOG_ADVWIN = pasta_dados() / "log_advwin.xlsx"  # histórico do que já foi lançado no AdvWin
 
-ABAS_LISTAS = ("Advogado", "Cliente")
+ABAS_LISTAS = ("Cliente",)
 
 # O modelo usa validação de dados em extensão x14 (listas grandes demais para o
 # formato clássico do Excel) que o openpyxl não sabe reescrever e descarta ao
@@ -55,7 +55,6 @@ def inserir_linhas(lista_dados: list[dict], caminho_saida_arquivo: Path) -> None
     for dados in lista_dados:
         ws.cell(linha, 1, "Ficha Tempo")
         ws.cell(linha, 2, dados["data"])
-        ws.cell(linha, 3, dados["advogado"])
         ws.cell(linha, 4, "-")
         ws.cell(linha, 5, dados["cliente"])
         ws.cell(linha, 6, str(dados["pasta"]))
@@ -95,7 +94,6 @@ def _demo():
         os.remove(tmp)
 
     listas = carregar_listas()
-    assert len(listas["Advogado"]) > 0
     assert len(listas["Cliente"]) > 1000
 
     garantir_saida(caminho_saida_arquivo=tmp)
@@ -104,7 +102,6 @@ def _demo():
     agora = datetime.now()
     linha_base = {
         "data": agora.date(),
-        "advogado": listas["Advogado"][0],
         "cliente": listas["Cliente"][0],
         "pasta": "123VT-CIV-0001.01",
         "descricao": "teste",
@@ -116,10 +113,8 @@ def _demo():
 
     wb = openpyxl.load_workbook(tmp)
     ws = wb["Ficha-tempo"]
-    assert ws.cell(3, 3).value == listas["Advogado"][0]
-    assert ws.cell(4, 3).value == listas["Advogado"][0]
-    assert ws.cell(5, 3).value == listas["Advogado"][0]
-    assert ws.cell(6, 3).value in (None, "")  # não sobrou linha extra
+    assert ws.cell(3, 6).value == ws.cell(5, 6).value == "123VT-CIV-0001.01"
+    assert ws.cell(6, 2).value in (None, "")  # não sobrou linha extra
     os.remove(tmp)
     print("planilha.py OK")
 

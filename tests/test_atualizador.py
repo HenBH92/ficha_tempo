@@ -102,3 +102,14 @@ class AtualizadorTest(unittest.TestCase):
         outro = atualizador.ServicoAtualizacao(self.pasta, lambda: self.mgr)
         self.assertIsNotNone(outro.verificar())
 
+
+    def test_abertura_instala_sem_perguntar_e_sem_rede_segue_normal(self):
+        import atualizacao_ui
+        self.mgr.falhar = True
+        atualizacao_ui.atualizar_ao_abrir(self.servico)  # sem rede: volta e o app abre
+        self.assertEqual(self.mgr.aplicacoes, 0)
+        self.mgr.falhar = False
+        self.servico.ignorar("1.1.0")  # "Ignorar esta versão" não vale na abertura
+        with self.assertRaises(SystemExit):
+            atualizacao_ui.atualizar_ao_abrir(self.servico)
+        self.assertEqual((self.mgr.downloads, self.mgr.aplicacoes), (1, 1))

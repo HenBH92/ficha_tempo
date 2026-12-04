@@ -18,7 +18,6 @@ class Timer:
     segmento_inicio: str | None = None
     acumulado_s: float = 0.0
     data: str = ""
-    advogado: str = ""
     cliente: str = ""
     pasta: str = ""
     area: str = ""  # módulo do AdvWin ("Trabalhista"/"Contencioso"); vazio = área padrão do topo
@@ -54,11 +53,10 @@ class Timer:
         self.status = "parado"
 
 
-def salvar_estado(timers: list[Timer], advogado_atual: str = "", area_atual: str = "Trabalhista",
+def salvar_estado(timers: list[Timer], area_atual: str = "Trabalhista",
                   retomada_atualizacao: bool = False, miniatura: bool = False,
                   escala_miniatura: float = 1.0) -> None:
     conteudo = {
-        "advogado_atual": advogado_atual,
         "area_atual": area_atual,
         "miniatura_ao_minimizar": miniatura,
         "escala_miniatura": escala_miniatura,
@@ -74,9 +72,9 @@ def retomada_pendente() -> bool:
     return json.loads(ARQUIVO_ESTADO.read_text(encoding="utf-8")).get("retomada_atualizacao", False) is True
 
 
-def carregar_estado() -> tuple[list[Timer], str, str, bool, float]:
+def carregar_estado() -> tuple[list[Timer], str, bool, float]:
     if not ARQUIVO_ESTADO.exists():
-        return [], "", "Trabalhista", False, 1.0
+        return [], "Trabalhista", False, 1.0
     conteudo = json.loads(ARQUIVO_ESTADO.read_text(encoding="utf-8"))
     campos_validos = {f.name for f in fields(Timer)}
     timers = [Timer(**{k: v for k, v in d.items() if k in campos_validos}) for d in conteudo["timers"]]
@@ -84,7 +82,7 @@ def carregar_estado() -> tuple[list[Timer], str, str, bool, float]:
         if t.status == "rodando":
             t.pausar()
     escala_miniatura = conteudo.get("escala_miniatura", 1.0)  # estado.json é editável na mão
-    return (timers, conteudo.get("advogado_atual", ""), conteudo.get("area_atual", "Trabalhista"),
+    return (timers, conteudo.get("area_atual", "Trabalhista"),
             conteudo.get("miniatura_ao_minimizar", False) is True,
             escala_miniatura if isinstance(escala_miniatura, (int, float)) else 1.0)
 
