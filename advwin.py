@@ -10,6 +10,7 @@ Chrome que o usuário já está usando. A alternativa (anexar via --remote-debug
 no navegador que o usuário já tem aberto) exigiria configurar com antecedência o jeito
 como o navegador é aberto em cada computador do escritório, o que não é viável.
 """
+from base64 import b64encode
 import re
 from fila_trabalho import FilaTrabalho
 
@@ -228,7 +229,7 @@ def _checar_cancelamento(cancelado) -> None:
 def lancar_horas(pagina, pasta: str, data: str, descricao: str, horas_texto: str,
                   area: str = "Trabalhista", cobravel: bool = True, parte_representada: str = "",
                   cancelado=None) -> None:
-    """Busca a pasta pelo código e lança um registro na aba "Ficha-Tempo".
+    """Localiza a pasta pelo código e lança um registro na aba "Ficha-Tempo".
 
     `pagina` deve vir de pagina_advwin() (sessão já autenticada). `data` no formato
     dd/mm/aaaa, `horas_texto` no formato h:mm - mesmos formatos já usados no card.
@@ -246,51 +247,36 @@ def lancar_horas(pagina, pasta: str, data: str, descricao: str, horas_texto: str
     Sequência confirmada ao vivo via Chrome DevTools MCP contra o DOM real autenticado.
     """
     _checar_cancelamento(cancelado)
-    print(f'[advwin] buscando pasta "{pasta}" (área={area}, data={data}, horas={horas_texto})')
+    pasta = pasta.strip()
+    print(f'[advwin] localizando pasta "{pasta}" (área={area}, data={data}, horas={horas_texto})')
     pagina.goto(URLS_AREA[area])
     _esperar_rede_ociosa(pagina)
 
-    pagina.locator("#campoTemplate").select_option("Codigo_Comp")
-    pagina.locator("#operadorTemplate").select_option("igual")
-    pagina.locator("#pesquisaTemplate").fill(pasta)
-    pagina.locator("#btnPesquisaTemplate").click()
-    _esperar_rede_ociosa(pagina)
-    # Achado ao vivo: o contador "Encontrados" e as linhas da grade (com os links de
-    # Ficha-Tempo) não atualizam no mesmo instante - o contador já mostrava o valor novo
-    # enquanto a grade ainda tinha as linhas da busca/visualização anterior (mesma lição
-    # de core/advwin-actions.ts: Angular termina de re-renderizar depois do "load"/idle).
-    # Por isso a espera é pela própria célula com o código da pasta aparecendo - evidência
-    # direta de que a linha certa já renderizou, não um contador que pode ter mudado antes
-    # da grade acompanhar.
-    try:
-        pagina.get_by_role("gridcell", name=pasta, exact=True).wait_for(timeout=15000)
-    except Exception:
-        pass
-
     _garantir_coluna_acoes_visivel(pagina)
 
-    # Mesma trava de segurança de core/advwin-actions.ts (findProcessInListing): zero ou
-    # mais de um resultado aborta sem clicar em nada, em vez de arriscar lançar a hora na
-    # pasta errada (defesa extra mesmo com operador "igual").
-    # ponytail: a contagem é da página inteira, não só da linha da pasta - linhas de uma
-    # busca anterior que ainda não sumiram do DOM podem inflar esse total e abortar um
-    # lançamento válido (falso positivo, força tentar de novo). Já foi tentado escopar por
-    # linha (role="row") - travava até estourar timeout. Reinspecionado ao vivo (2026-08-28):
-    # o link ESTÁ dentro de um <tr class="dx-row dx-data-row..."> real no DOM - a suposição
-    # anterior de que não ficava aninhado na linha estava errada. O locator role="row"
-    # provavelmente não bate por causa de como o DevExtreme monta a tabela (o role ARIA
-    # implícito do <tr> pode não ser computado do jeito que o Playwright espera); escopar
-    # por seletor CSS (ex. "tr.dx-data-row") em vez de role="row" é o próximo caminho a
-    # tentar - não feito agora por estar fora do escopo desta mudança.
-    links_ficha_tempo = pagina.get_by_role("link", description="Ficha-Tempo", exact=True)
+    # O link da Ficha-Tempo contém o código da pasta em Base64, mesmo quando a grade
+    # renderiza as ações separadas dos códigos. Cópias com esse href abrem a mesma pasta.
+    codigo_advwin = b64encode(pasta.encode("utf-8")).decode("ascii")
+    destino = f"javascript:openFramebox('/ficha-tempo/criar/pasta/{codigo_advwin}')"
+    links_ficha_tempo = pagina.locator(f'a[href="{destino}"]:visible')
+    if not links_ficha_tempo.count():
+        pagina.locator("#campoTemplate").select_option("Codigo_Comp")
+        pagina.locator("#operadorTemplate").select_option("igual")
+        pagina.locator("#pesquisaTemplate").fill(pasta)
+        pagina.locator("#btnPesquisaTemplate").click()
+        _esperar_rede_ociosa(pagina)
+        _garantir_coluna_acoes_visivel(pagina)
+        try:
+            links_ficha_tempo.first.wait_for(timeout=15000)
+        except Exception:
+            pass
+
     total = links_ficha_tempo.count()
-    print(f"[advwin] {total} resultado(s) de busca (encontrados: {_numero_encontrados(pagina)})")
+    print(f"[advwin] {total} link(s) para o código buscado (encontrados: {_numero_encontrados(pagina)})")
     if total == 0:
         raise RuntimeError(f'Nenhuma pasta encontrada para "{pasta}" no AdvWin.')
-    if total > 1:
-        raise RuntimeError(f'{total} pastas encontradas para "{pasta}" no AdvWin - confira o código da pasta.')
     _checar_cancelamento(cancelado)
-    links_ficha_tempo.click()
+    links_ficha_tempo.first.click()
     print("[advwin] pasta aberta, preenchendo ficha-tempo...")
 
     quadro = pagina.locator("#iframeBox").content_frame
