@@ -20,7 +20,8 @@ from tkinter import messagebox
 import customtkinter as ctk
 
 from caminhos import VERSAO, informacoes_build, pasta_dados
-from cores import COR_PRIMARIA, COR_PRIMARIA_HOVER, COR_TEXTO_SUAVE
+from widgets import titulo_dialogo
+from cores import COR_BORDA_CARD, COR_PRIMARIA, COR_PRIMARIA_HOVER, COR_TEXTO_SUAVE
 
 log = logging.getLogger(__name__)
 
@@ -84,8 +85,7 @@ class JanelaRelato(ctk.CTkToplevel):
         self.minsize(480, 540)
         self.transient(master)
 
-        ctk.CTkLabel(self, text="O que aconteceu?",
-                     font=ctk.CTkFont(size=18, weight="bold")).pack(padx=20, pady=(18, 2))
+        titulo_dialogo(self, "O que aconteceu?")
         ctk.CTkLabel(self, text="Quanto mais detalhe, mais rápido dá pra resolver.",
                      text_color=COR_TEXTO_SUAVE).pack(padx=20)
 
@@ -113,9 +113,10 @@ class JanelaRelato(ctk.CTkToplevel):
         botoes = ctk.CTkFrame(self, fg_color="transparent")
         botoes.pack(pady=(8, 16))
         self.btn_cancelar = ctk.CTkButton(botoes, text="Cancelar", width=110, fg_color="transparent",
+                                          border_width=1, border_color=COR_BORDA_CARD, height=34,
                                           text_color=COR_TEXTO_SUAVE, command=self.destroy)
         self.btn_cancelar.pack(side="left", padx=5)
-        self.btn_enviar = ctk.CTkButton(botoes, text="Enviar", width=190, fg_color=COR_PRIMARIA,
+        self.btn_enviar = ctk.CTkButton(botoes, text="Enviar", height=34, width=190, fg_color=COR_PRIMARIA,
                                         hover_color=COR_PRIMARIA_HOVER, command=self._enviar)
         self.btn_enviar.pack(side="left", padx=5)
 

@@ -3,8 +3,11 @@ import tkinter as tk
 from tkinter import messagebox
 
 import customtkinter as ctk
+from PIL import Image
 
 import modelos
+from caminhos import pasta_recursos
+from cores import COR_AZUL, COR_BORDA_CARD, COR_FUNDO, COR_FUNDO_CARD, COR_MARCA_LARANJA, COR_PRIMARIA
 from cores import (COR_HOVER_NEUTRO, COR_POPUP_BORDA, COR_POPUP_FUNDO, COR_POPUP_TEXTO,
                    COR_PRIMARIA_CLARA, COR_TEXTO_SUAVE, COR_TOOLTIP_BORDA, COR_TOOLTIP_FUNDO)
 
@@ -12,6 +15,50 @@ MAX_RESULTADOS = 40
 LINHAS_VISIVEIS = 8
 ALTURA_LINHA = 28
 ATRASO_DICA_MS = 400
+
+
+ASSETS = pasta_recursos() / "assets"
+FONTE_TITULO = "Segoe UI"
+
+
+def configurar_aparencia():
+    """Padrão visual da Agenda VLF, com as duas variantes do Ficha Tempo."""
+    global FONTE_TITULO
+    fonte = ASSETS / "OpenSans-Bold.ttf"
+    if fonte.exists() and ctk.FontManager.windows_load_font(str(fonte), enumerable=True):
+        FONTE_TITULO = "Open Sans"
+    tema = ctk.ThemeManager.theme
+    tema["CTkFont"]["family"] = "Segoe UI"
+    tema["CTk"]["fg_color"] = tema["CTkToplevel"]["fg_color"] = COR_FUNDO
+    for campo in ("CTkEntry", "CTkTextbox"):
+        tema[campo].update(fg_color=COR_FUNDO_CARD, border_color=COR_BORDA_CARD, border_width=2)
+    tema["CTkCheckBox"].update(fg_color=COR_PRIMARIA, hover_color=COR_AZUL)
+    tema["CTkProgressBar"]["progress_color"] = COR_AZUL
+
+
+def cabecalho(pai, titulo):
+    topo = ctk.CTkFrame(pai, fg_color=COR_AZUL, corner_radius=0)
+    linha = ctk.CTkFrame(topo, fg_color="transparent")
+    linha.pack(fill="x", padx=24, pady=10)
+    linha.grid_columnconfigure((0, 2), weight=1, uniform="laterais")
+    with Image.open(ASSETS / "logo_escritorio.png", formats=("PNG",)) as imagem:
+        altura_logo = round(145 * imagem.height / imagem.width)
+        logo = ctk.CTkImage(imagem.copy(), size=(145, altura_logo))
+    placa = ctk.CTkFrame(linha, fg_color="white", corner_radius=8)
+    placa.grid(row=0, column=0, sticky="w")
+    ctk.CTkLabel(placa, text="", image=logo).pack(padx=10, pady=5)
+    ctk.CTkLabel(
+        linha, text=titulo, text_color="white",
+        font=ctk.CTkFont(family=FONTE_TITULO, size=30, weight="bold"),
+    ).grid(row=0, column=1, padx=16)
+    ctk.CTkFrame(topo, fg_color=COR_MARCA_LARANJA, width=40, height=3, corner_radius=0).pack()
+    return topo
+
+
+def titulo_dialogo(janela, texto):
+    ctk.CTkLabel(janela, text=texto, height=48, fg_color=COR_AZUL, text_color="white",
+                 font=ctk.CTkFont(size=18, weight="bold")).pack(fill="x")
+    ctk.CTkFrame(janela, fg_color=COR_MARCA_LARANJA, height=3, width=40, corner_radius=0).pack()
 
 
 def _janela_flutuante(master) -> tk.Toplevel:
@@ -60,7 +107,7 @@ class BuscaCombobox(ctk.CTkFrame):
         self.entry.bind("<Button-1>", self._ao_clicar)
 
         self.btn_seta = ctk.CTkButton(self, text="▼", width=24, font=ctk.CTkFont(size=9),
-                                       fg_color="transparent", text_color=COR_TEXTO_SUAVE,
+                                       fg_color=COR_PRIMARIA_CLARA, text_color=COR_TEXTO_SUAVE,
                                        hover_color=COR_HOVER_NEUTRO, command=self._mostrar_todos)
         self.btn_seta.pack(side="left", padx=(2, 0))
 
@@ -78,11 +125,26 @@ class BuscaCombobox(ctk.CTkFrame):
         if not texto:
             self._esconder_popup()
             return
-        filtrados = [o for o in self.opcoes if texto in o.lower()][:MAX_RESULTADOS]
+        filtrados = self._filtrar(texto)
         if filtrados:
             self._mostrar_popup(filtrados)
         else:
             self._esconder_popup()
+
+    def _filtrar(self, texto: str) -> list[str]:
+        """Itens que contêm `texto`, com os que começam por ele no topo ("BIN" -> BIN-... primeiro)."""
+        achados = [o for o in self.opcoes if texto in o.lower()]
+        achados.sort(key=lambda o: not o.lower().startswith(texto))  # sort estável: mantém a ordem salva
+        return achados[:MAX_RESULTADOS]
+
+    def destroy(self):
+        # A edição na tabela pode terminar com o menu suspenso ainda aberto.
+        if self._job_focus_out is not None:
+            self.after_cancel(self._job_focus_out)
+        self._esconder_popup()
+        for dica in self._dicas:
+            dica._esconder()
+        super().destroy()
 
     def _construir_popup(self) -> None:
         """Monta o popup uma vez só. As linhas são widgets reaproveitados (lista virtual):
@@ -258,7 +320,9 @@ class BuscaCombobox(ctk.CTkFrame):
 
 
 class DescricaoModeloEntry(BuscaCombobox):
-    """Campo de texto livre; digitar "/" sugere modelos salvos (Enter ou Tab completa)."""
+    """Campo de texto livre; digitar já sugere modelos salvos. Com "/" na frente, Enter ou Tab
+    completa com o primeiro; sem "/", só com um item destacado pela seta (senão Enter trocaria
+    o texto livre que a pessoa está escrevendo pela sugestão)."""
 
     def __init__(self, master, opcoes: list[str], **kw):
         super().__init__(master, opcoes, estrito=False, **kw)
@@ -268,12 +332,11 @@ class DescricaoModeloEntry(BuscaCombobox):
     def _on_key(self, event) -> None:
         if event.keysym in ("Down", "Up", "Return", "Escape", "Tab"):
             return
-        texto = self.entry.get()
-        if not texto.startswith("/"):
+        consulta = self.entry.get().removeprefix("/").strip().lower()
+        if not consulta and not self.entry.get().startswith("/"):
             self._esconder_popup()
             return
-        consulta = texto[1:].strip().lower()
-        filtrados = [o for o in self.opcoes if consulta in o.lower()][:MAX_RESULTADOS]
+        filtrados = self._filtrar(consulta)
         if filtrados:
             self._mostrar_popup(filtrados)
         else:
@@ -292,8 +355,8 @@ class DescricaoModeloEntry(BuscaCombobox):
             Tooltip(excluir, "Excluir este modelo salvo", lado="direita")
 
     def _completar(self, event):
-        if self._aberto and self._itens:
-            self._escolher(max(self._indice, 0))  # sem destaque, Enter/Tab pega o primeiro
+        if self._aberto and self._itens and (self._indice >= 0 or self.entry.get().startswith("/")):
+            self._escolher(max(self._indice, 0))  # com "/" e sem destaque, Enter/Tab pega o primeiro
             return "break"
         return None
 
@@ -402,6 +465,21 @@ def _demo():
     campo._on_key(_Ev())
     assert not campo._aberto
     assert campo._completar(None) is None
+
+    # Sem "/": digitar já filtra, mas Enter sem destaque mantém o texto livre.
+    campo.set("contest")
+    campo._on_key(_Ev())
+    assert campo._aberto and campo._itens == ["Elaboração de contestação"]
+    assert campo._completar(None) is None and campo.get() == "contest"
+    campo._mover(1)
+    assert campo._completar(None) == "break" and campo.get() == "Elaboração de contestação"
+
+    # Quem começa com o texto vem antes de quem só contém.
+    pastas = BuscaCombobox(root, ["VLF-BIN-01", "BIN-0002", "XBIN", "BIN-0001"])
+    pastas.entry.insert(0, "bin")
+    pastas._on_key(_Ev())
+    assert pastas._itens == ["BIN-0002", "BIN-0001", "VLF-BIN-01", "XBIN"]
+    pastas._esconder_popup()
 
     campo.set("")
     campo._ao_clicar(None)

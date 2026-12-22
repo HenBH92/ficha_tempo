@@ -62,6 +62,9 @@ def fake_service(app):
     return manager
 
 def offer(app):
+    # O clique manual ocorre com os cartões já desenhados. Concluir o layout
+    # inicial antes de medir a resposta do verificador de atualizações.
+    app.update_idletasks()
     app.atualizacoes.verificar(manual=True)
     pump(app, lambda: not app.atualizacoes.ocupado)
     assert app.atualizacoes.janela is not None
@@ -90,6 +93,121 @@ class InterfaceTests(unittest.TestCase):
             cwd=ROOT, env=env, capture_output=True, text=True, encoding="utf-8", timeout=30,
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_retroativo_tabela_edicao_e_totais(self):
+        self.run_ui('''
+            import retroativo
+            import retro_preview as preview
+            app = make_app()
+            app.deiconify()
+            app.geometry("860x560")
+            app.update()
+            def ler(caminho):
+                assert threading.get_ident() != main_thread
+                if caminho.name == "vazia.xlsx":
+                    return []
+                if caminho.name == "invalida.xlsx":
+                    raise ValueError("Arquivo inválido")
+                return [retroativo.LinhaRetroativa(i+3, "Teste", "10/01/2026", "Atividade", "0:30", "")
+                        for i in range(501)]
+
+            with patch.object(preview.filedialog, "askopenfilenames", return_value=(
+                    "primeira.xlsx", "vazia.xlsx", "invalida.xlsx", "segunda.xlsx")), \
+                 patch.object(retroativo, "ler_linhas_pendentes", side_effect=ler), \
+                 patch.object(preview.messagebox, "showwarning") as aviso:
+                app._lancar_retroativo()
+                janela = next(w for w in app.winfo_children() if isinstance(w, preview.JanelaRetroativa))
+                pump(app, lambda: not janela._carregando)
+                aviso.assert_called_once()
+                assert len(janela.arquivos) == 2
+            t = janela.tabela
+            assert len(t.get_children()) == 1002 and not t.winfo_children()
+            assert janela.label_total_horas.cget("text") == "501:00"
+            janela.var_selecionar_todas.set(False)
+            janela._alternar_selecionar_todas()
+            assert janela.label_total_horas.cget("text") == "0:00"
+            janela._acionar("0", "incluir")
+            x, y, _, _ = t.bbox("0", "horas_texto")
+            t.event_generate("<Button-1>", x=x + 10, y=y + 10)
+            app.update()
+            campo = janela._editor[-1]
+            campo.delete(0, "end")
+            campo.insert(0, "1:15")
+            janela._encerrar_edicao()
+            assert janela.label_total_horas.cget("text") == "1:15"
+            assert t.set("0", "horas_texto") == "1:15"
+            janela._acionar("0", "descricao")
+            janela._editor[-1].delete(0, "end")
+            janela._encerrar_edicao(cancelar=True)
+            assert t.set("0", "descricao") == "Atividade"
+            janela._acionar("0", "favorita")
+            assert t.set("501", "favorita") == "★"
+            janela._acionar("0", "pasta")
+            janela._editor[-1].delete(0, "end")
+            janela._editor[-1].insert(0, "VLF-ADM-0000.01")
+            with patch.object(preview.messagebox, "showwarning") as aviso:
+                janela._confirmar_lote()
+                aviso.assert_called_once()
+            assert t.set("0", "parte_representada") == "Selecione"
+            janela._acionar("0", "parte_representada")
+            combo = janela._editor[-1].master
+            combo._escolher(0)
+            assert janela.linhas_preview[0].item.parte_representada == main.advwin.PARTES_REPRESENTADAS[0]
+            app._alternar_tema()
+            pump(app, lambda: janela.winfo_viewable())
+            assert t.set("0", "parte_representada") == main.advwin.PARTES_REPRESENTADAS[0]
+            with patch.object(preview.messagebox, "askyesno", return_value=True):
+                janela._limpar_lista()
+            assert not t.get_children() and janela.label_total_horas.cget("text") == "0:00"
+            destroy(app)
+        ''')
+
+    def test_retroativo_resultados_abortados_e_retentativa(self):
+        self.run_ui('''
+            import retroativo
+            import retro_preview as preview
+            app = make_app()
+            linhas = [retroativo.LinhaRetroativa(i, "Pasta", "10/01/2026", "Atividade", "30", "")
+                      for i in range(3, 6)]
+            with patch.object(retroativo, "ler_linhas_pendentes", return_value=linhas):
+                janela = preview.JanelaRetroativa(app, [Path("teste.xlsx")], [])
+                pump(app, lambda: not janela._carregando)
+            fila = []
+            with patch.object(main.advwin, "enfileirar", side_effect=lambda f, cb: fila.append((f, cb))), \
+                 patch.object(main.planilha, "inserir_linha") as log, \
+                 patch.object(retroativo, "marcar_linha", side_effect=[PermissionError(), None, None, None]) as marcar, \
+                 patch.object(preview, "messagebox"):
+                janela._confirmar_lote()
+                assert len(fila) == 3
+                with patch.object(main.advwin, "pagina_advwin", return_value=None), \
+                     patch.object(main.advwin, "lancar_horas") as lancar:
+                    fila[0][0]()
+                    assert lancar.call_args.args[1:] == ("Pasta", "10/01/2026", "Atividade", "30", "Trabalhista")
+                    assert lancar.call_args.kwargs["cobravel"] is False
+                janela._abortar_lote()
+                assert janela._cancelar.is_set()
+                fila[0][1](None, None)
+                fila[1][1](None, ValueError("Teste"))
+                fila[2][1](None, main.advwin.Cancelado())
+                pump(app, lambda: not janela._processando)
+                assert (janela._ok, janela._erros, janela._cancelados) == (1, 1, 1)
+                assert marcar.call_count == 2 and log.call_count == 1
+                assert "mas não marcado" in janela.linhas_preview[0].status
+                assert janela.label_total_horas.cget("text") == "1:00"
+                janela.var_selecionar_todas.set(True)
+                janela._alternar_selecionar_todas()
+                assert not janela.linhas_preview[0].incluir
+                fila.clear()
+                janela._confirmar_lote()
+                assert len(fila) == 2
+                for _, callback in fila:
+                    callback(None, None)
+                pump(app, lambda: not janela._processando)
+                assert log.call_count == 3 and marcar.call_count == 4
+                assert all(lp.lancada for lp in janela.linhas_preview)
+                assert janela.label_total_horas.cget("text") == "0:00"
+            destroy(app)
+        ''')
 
     def test_development_startup_and_manual_check_explain_installed_requirement(self):
         self.run_ui('''

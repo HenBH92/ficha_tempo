@@ -10,7 +10,6 @@ from pathlib import Path
 import openpyxl
 from openpyxl.styles import Font
 from openpyxl.utils import get_column_letter
-from openpyxl.worksheet.datavalidation import DataValidation
 
 import planilha
 
@@ -20,7 +19,7 @@ PRIMEIRA_LINHA = 3
 DATA, PASTA, DESCRICAO, HORAS = "Data", "Pasta", "Descrição", "Horas"
 CABECALHO_STATUS = "Status AdvWin"
 PREFIXO_SUCESSO = "Lançado em"
-LINHAS_MODELO = 500  # linhas com formato e lista de pastas no modelo gerado
+LINHAS_MODELO = 500  # linhas formatadas no modelo gerado
 
 
 @dataclass
@@ -111,13 +110,7 @@ def marcar_linha(caminho: Path, linha: int, texto_status: str) -> None:
 
 
 def gerar_modelo(destino: Path) -> None:
-    """Planilha modelo só com as colunas que o lançamento retroativo consome. Gerada na hora
-    a partir da lista de pastas do modelo principal (aquivo_modelo.xlsx), pra não ter um
-    segundo arquivo de listas que desatualiza."""
-    origem = openpyxl.load_workbook(planilha.CAMINHO_MODELO, read_only=True)
-    pastas = [c[0].value for c in origem["Pasta"].iter_rows(min_col=1, max_col=1) if c[0].value]
-    origem.close()
-
+    """Modelo de lançamento retroativo com preenchimento livre da pasta."""
     wb = openpyxl.Workbook()
     ws = wb.worksheets[0]
     ws.title = ABA
@@ -135,16 +128,6 @@ def gerar_modelo(destino: Path) -> None:
             ws.cell(linha, coluna).number_format = formato
     ws.freeze_panes = "A3"
 
-    aba_pastas = wb.create_sheet("Pasta")
-    aba_pastas.sheet_state = "hidden"
-    for i, pasta in enumerate(pastas, start=1):
-        aba_pastas.cell(i, 1, pasta)
-    # Lista só como sugestão (showErrorMessage=False aceita qualquer código): a lista do
-    # modelo não tem as pastas novas, e quem confere se a pasta existe é o próprio AdvWin.
-    validacao = DataValidation(type="list", formula1=f"Pasta!$A$1:$A${len(pastas)}",
-                               showErrorMessage=False)
-    validacao.add(f"B{PRIMEIRA_LINHA}:B{PRIMEIRA_LINHA + LINHAS_MODELO - 1}")
-    ws.add_data_validation(validacao)
     wb.save(destino)
 
 
@@ -190,7 +173,8 @@ def _demo():
     wb = openpyxl.load_workbook(tmp)
     ws = wb[ABA]
     assert [c.value for c in ws[LINHA_CABECALHO]] == [DATA, PASTA, DESCRICAO, HORAS, CABECALHO_STATUS]
-    assert wb["Pasta"].max_row > 1000
+    assert "Pasta" not in wb.sheetnames
+    assert not any("B3" in regra for regra in ws.data_validations.dataValidation)
     for coluna, valor in enumerate([date(2026, 8, 11), "123VT-CIV-0001.01", "novo modelo", time(1, 15)], start=1):
         ws.cell(PRIMEIRA_LINHA, coluna, valor)
     wb.save(tmp)

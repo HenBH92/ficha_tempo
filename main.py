@@ -15,7 +15,6 @@ from datetime import datetime, timedelta
 from tkinter import messagebox
 
 import customtkinter as ctk
-from PIL import Image
 
 import advwin
 import barra_tarefas
@@ -34,6 +33,8 @@ from cores import (
     COR_CARD_INSERIDO,
     COR_CARD_PAUSADO,
     COR_CARD_RODANDO,
+    COR_FUNDO,
+    COR_TEXTO_PRIMARIO,
     COR_FUNDO_CARD,
     COR_HEADER_BORDA,
     COR_HEADER_FUNDO,
@@ -54,7 +55,7 @@ from cores import (
     COR_SUCESSO_HOVER,
     COR_TEXTO_SUAVE,
 )
-from widgets import BuscaCombobox, DescricaoModeloEntry, Tooltip
+from widgets import BuscaCombobox, DescricaoModeloEntry, Tooltip, cabecalho, configurar_aparencia
 
 PASTA_ASSETS = pasta_recursos() / "assets"
 
@@ -68,6 +69,7 @@ TEXTO_CARD_LANCADO = "✓ Lançado no AdvWin - campos bloqueados"
 
 ctk.set_appearance_mode("light")
 ctk.set_default_color_theme("blue")
+configurar_aparencia()
 
 
 class _LASTINPUTINFO(ctypes.Structure):
@@ -163,16 +165,19 @@ class _BarraFluida(ctk.CTkFrame):
         largura_disponivel = self.winfo_width()
         if largura_disponivel <= 1:  # ainda não desenhado - não quebra linha à toa
             largura_disponivel = 10_000
-        x, linha, coluna = 0, 0, 0
+        # Cada linha tem larguras próprias. Uma grade compartilhada somava a maior
+        # largura de cada coluna e cortava a última ação mesmo quando havia espaço.
+        escala = ctk.ScalingTracker.get_widget_scaling(self)
+        x = y = altura = 0
         for widget in self._itens:
-            largura = widget.winfo_reqwidth() + self._espaco_x
-            if coluna > 0 and x + largura > largura_disponivel:
-                linha += 1
-                coluna = 0
-                x = 0
-            widget.grid(row=linha, column=coluna, sticky="w", padx=(0, self._espaco_x), pady=(0, self._espaco_y))
-            x += largura
-            coluna += 1
+            largura = widget.winfo_reqwidth()
+            if x and x + largura > largura_disponivel:
+                y += altura + self._espaco_y * escala
+                x = altura = 0
+            widget.place(x=round(x / escala), y=round(y / escala))
+            altura = max(altura, widget.winfo_reqheight())
+            x += largura + self._espaco_x * escala
+        self.configure(height=round((y + altura) / escala))
 
 
 class TimerCard(ctk.CTkFrame):
@@ -263,7 +268,7 @@ class TimerCard(ctk.CTkFrame):
         linha_descricao = ctk.CTkFrame(bloco_descricao, fg_color="transparent")
         linha_descricao.pack(fill="x")
         self.entry_descricao = DescricaoModeloEntry(linha_descricao, app.modelos_descricao,
-                                                      placeholder_text='Descrição (aperte "/" para ver modelos salvos)')
+                                                      placeholder_text="Descrição (digite para buscar modelos salvos)")
         self.entry_descricao.set(timer.descricao)
         self.entry_descricao.pack(side="left", fill="x", expand=True)
         self.btn_salvar_modelo = ctk.CTkButton(linha_descricao, text="", image=icones.icone("salvar", cor=COR_SUCESSO),
@@ -286,7 +291,7 @@ class TimerCard(ctk.CTkFrame):
         bloco_tempo = _bloco(linha4, "Tempo decorrido")
         bloco_tempo.pack(side="left")
         self.label_tempo = ctk.CTkLabel(bloco_tempo, text=timer.elapso_fmt(),
-                                         font=ctk.CTkFont(size=22, weight="bold"), text_color=COR_PRIMARIA)
+                                         font=ctk.CTkFont(size=22, weight="bold"), text_color=COR_TEXTO_PRIMARIO)
         self.label_tempo.pack(anchor="w")
 
         linha5 = ctk.CTkFrame(self, fg_color="transparent")
@@ -644,9 +649,8 @@ class App(ctk.CTk):
         self._destruida = False
         self._eventos_ui = queue.Queue()
         self.title("VLF Advogados - Ficha Tempo")
-        self.geometry("1040x640")
+        self.geometry("1160x720")
         self.minsize(860, 560)
-        self.configure(fg_color=("#ffffff", "#18181d"))
 
         icone = PASTA_ASSETS / "vlf_icon.ico"
         if icone.exists():
@@ -673,34 +677,16 @@ class App(ctk.CTk):
                 t.horas_cobraveis_texto = ""
                 t.inserido = False
 
-        ctk.CTkFrame(self, fg_color=COR_PRIMARIA, corner_radius=0, height=5).pack(fill="x")
 
+        cabecalho(self, "Ficha Tempo").pack(fill="x")
         header = ctk.CTkFrame(self, fg_color=COR_HEADER_FUNDO, corner_radius=0)
         header.pack(fill="x")
 
         linha_titulo = ctk.CTkFrame(header, fg_color="transparent")
         linha_titulo.pack(fill="x", padx=24, pady=(12, 6))
 
-        titulo_frame = ctk.CTkFrame(linha_titulo, fg_color="transparent")
-        titulo_frame.pack(side="left")
-
-        logo_path = PASTA_ASSETS / "logo_escritorio.png"
-        if logo_path.exists():
-            imagem = Image.open(logo_path)
-            largura = 170
-            altura = round(largura * imagem.height / imagem.width)
-            self.logo_ctk = ctk.CTkImage(light_image=imagem, dark_image=imagem, size=(largura, altura))
-            # Placa branca fixa: a arte do logo é navy sobre fundo transparente e não muda
-            # com o tema, então o fundo dela também precisa ficar fixo (senão some no dark mode).
-            placa_logo = ctk.CTkFrame(titulo_frame, fg_color="white", corner_radius=8)
-            placa_logo.pack(anchor="w")
-            ctk.CTkLabel(placa_logo, image=self.logo_ctk, text="").pack(padx=10, pady=6)
-        else:
-            ctk.CTkLabel(titulo_frame, text="VLF Advogados", font=ctk.CTkFont(size=20, weight="bold"),
-                         text_color=COR_PRIMARIA).pack(anchor="w")
-
         linha_area = ctk.CTkFrame(linha_titulo, fg_color="transparent")
-        linha_area.pack(side="left", fill="x", expand=True, padx=(30, 0))
+        linha_area.pack(side="left", fill="x", expand=True)
         # Tooltip vai no rótulo: CTkSegmentedButton não implementa bind().
         rotulo_area = ctk.CTkLabel(linha_area, text="Módulo padrão:", text_color=COR_TEXTO_SUAVE)
         rotulo_area.pack(side="left", padx=(0, 10))
@@ -730,7 +716,7 @@ class App(ctk.CTk):
 
         ctk.CTkFrame(header, fg_color=COR_HEADER_BORDA, height=1).pack(fill="x")
 
-        barra_acoes = ctk.CTkFrame(header, fg_color=COR_PRIMARIA_CLARA, corner_radius=0)
+        barra_acoes = ctk.CTkFrame(header, fg_color=COR_FUNDO_CARD, corner_radius=0)
         barra_acoes.pack(fill="x")
 
         linha_topo = ctk.CTkFrame(barra_acoes, fg_color="transparent")
@@ -741,7 +727,7 @@ class App(ctk.CTk):
         caixa_relogio = self._construir_relogio_total(linha_topo)
         caixa_relogio.pack(side="right", padx=(12, 0))
 
-        linha_acoes = _BarraFluida(linha_topo)
+        linha_acoes = _BarraFluida(linha_topo, height=74)
         linha_acoes.pack(side="left", fill="both", expand=True)
 
         FONTE_BOTAO = ctk.CTkFont(size=13, weight="bold")
@@ -756,7 +742,7 @@ class App(ctk.CTk):
             hover_color=COR_PRIMARIA_HOVER, command=self.novo_card).pack()
         btn_baixar_modelo = ctk.CTkButton(
             coluna_novo, text="Baixar planilha modelo", width=170, height=24, font=FONTE_BOTAO_SECUNDARIO,
-            fg_color="transparent", text_color=COR_PRIMARIA, hover_color="white",
+            fg_color="transparent", text_color=COR_TEXTO_PRIMARIO, hover_color=COR_HOVER_NEUTRO,
             command=lambda: retro_preview.baixar_modelo(self))
         btn_baixar_modelo.pack(pady=(4, 0))
         Tooltip(btn_baixar_modelo,
@@ -772,7 +758,7 @@ class App(ctk.CTk):
         self.btn_duplicar = ctk.CTkButton(
             linha_acoes, text="Duplicar selecionados", width=200, height=32, font=FONTE_BOTAO_SECUNDARIO,
             fg_color="transparent", border_width=1,
-            border_color=COR_PRIMARIA, text_color=COR_PRIMARIA, hover_color="white",
+            border_color=COR_BORDA_CARD, text_color=COR_TEXTO_PRIMARIO, hover_color=COR_HOVER_NEUTRO,
             state="disabled", command=self._duplicar_selecionados,
         )
         linha_acoes.adicionar(self.btn_duplicar)
@@ -781,21 +767,21 @@ class App(ctk.CTk):
                 "Descrição e Data - cronômetro zerado e ainda não lançado no AdvWin.")
 
         linha_acoes.adicionar(ctk.CTkButton(
-            linha_acoes, text="Limpar tudo", width=130, height=32, font=FONTE_BOTAO_SECUNDARIO,
+            linha_acoes, text="Limpar tudo", width=115, height=32, font=FONTE_BOTAO_SECUNDARIO,
             fg_color="transparent", border_width=1,
-            border_color=COR_NEUTRO, text_color=COR_NEUTRO, hover_color=COR_HEADER_BORDA,
+            border_color=COR_BORDA_CARD, text_color=COR_TEXTO_SUAVE, hover_color=COR_HEADER_BORDA,
             command=self._limpar_tudo))
         self.btn_conectar_advwin = ctk.CTkButton(
             linha_acoes, text="Conectar AdvWin", width=150, height=32, font=FONTE_BOTAO_SECUNDARIO,
             fg_color="transparent", border_width=1,
-            border_color=COR_PRIMARIA, text_color=COR_PRIMARIA, hover_color="white",
+            border_color=COR_BORDA_CARD, text_color=COR_TEXTO_PRIMARIO, hover_color=COR_HOVER_NEUTRO,
             command=self._conectar_advwin,
         )
         linha_acoes.adicionar(self.btn_conectar_advwin)
         self.btn_lancar_retroativo = ctk.CTkButton(
             linha_acoes, text="Lançar retroativo (planilha)", width=195, height=32, font=FONTE_BOTAO_SECUNDARIO,
             fg_color="transparent", border_width=1,
-            border_color=COR_PRIMARIA, text_color=COR_PRIMARIA, hover_color="white",
+            border_color=COR_BORDA_CARD, text_color=COR_TEXTO_PRIMARIO, hover_color=COR_HOVER_NEUTRO,
             command=self._lancar_retroativo,
         )
         linha_acoes.adicionar(self.btn_lancar_retroativo)
@@ -807,7 +793,7 @@ class App(ctk.CTk):
         # colado em "Limpar tudo" (nomes parecidos, risco de clique errado).
         linha_acoes.adicionar(ctk.CTkFrame(linha_acoes, fg_color=COR_HEADER_BORDA, width=1, height=24))
         linha_acoes.adicionar(ctk.CTkButton(
-            linha_acoes, text="Excluir tudo", width=130, height=32, font=FONTE_BOTAO_SECUNDARIO,
+            linha_acoes, text="Excluir tudo", width=115, height=32, font=FONTE_BOTAO_SECUNDARIO,
             fg_color="transparent", border_width=1,
             border_color=COR_PERIGO, text_color=COR_PERIGO, hover_color=COR_PERIGO_HOVER,
             command=self._excluir_tudo))
@@ -829,6 +815,8 @@ class App(ctk.CTk):
         self.rodape = ctk.CTkFrame(self, fg_color=COR_HEADER_FUNDO, corner_radius=0, height=26)
         self.rodape.pack(fill="x", side="bottom")
         self.rodape.pack_propagate(False)
+        ctk.CTkLabel(self.rodape, text="VLF Advogados", font=ctk.CTkFont(size=11, weight="bold"),
+                     text_color=COR_TEXTO_SUAVE).pack(side="right", padx=16)
         # Só aparece com o formulário de relatos configurado - sem ele o botão só levaria a
         # "não deu para enviar". Preenchendo URL_FORMULARIO em relatos.py, volta sozinho.
         # Empacotado antes do label_salvo: em side="right" quem vem primeiro fica mais à direita.
@@ -848,8 +836,8 @@ class App(ctk.CTk):
         )
         self.btn_inserir_todos.pack(fill="x", side="bottom", padx=16, pady=(0, 12))
 
-        self.scroll = ctk.CTkScrollableFrame(self, fg_color=("white", "#18181d"))
-        self.scroll.pack(fill="both", expand=True, padx=16, pady=16)
+        self.scroll = ctk.CTkScrollableFrame(self, fg_color=COR_FUNDO)
+        self.scroll.pack(fill="both", expand=True, padx=16, pady=12)
 
         self.cards_frame = ctk.CTkFrame(self.scroll, fg_color="transparent")
         self.cards_frame.pack(fill="x")
@@ -1010,8 +998,8 @@ class App(ctk.CTk):
         else:
             self.btn_conectar_advwin.configure(
                 text="Conectar AdvWin", state="normal",
-                fg_color="transparent", border_color=COR_PRIMARIA,
-                text_color=COR_PRIMARIA, hover_color="white",
+                fg_color="transparent", border_color=COR_BORDA_CARD,
+                text_color=COR_TEXTO_PRIMARIO, hover_color=COR_HOVER_NEUTRO,
             )
 
     def _conectar_advwin(self) -> None:
@@ -1038,10 +1026,9 @@ class App(ctk.CTk):
         (retro_preview.JanelaRetroativa) antes de lançar qualquer coisa no AdvWin."""
         if self._encerrando:
             return
-        lotes = retro_preview.selecionar_e_ler_varias(self)
-        if not lotes:
-            return
-        retro_preview.JanelaRetroativa(self, lotes, self.pastas_favoritas, self.area_atual)
+        caminhos = retro_preview.selecionar_planilhas(self)
+        if caminhos:
+            retro_preview.JanelaRetroativa(self, caminhos, self.pastas_favoritas, self.area_atual)
 
     def abrir_relato(self) -> None:
         """Relato de problema/sugestão, entregue pelo próprio app (ver relatos.py)."""
@@ -1129,7 +1116,8 @@ class App(ctk.CTk):
         largura = self._largura_util()
         if not largura:  # janela ainda não desenhada (winfo_width não confiável)
             return 3
-        return min(MAX_COLUNAS, max(1, largura // LARGURA_MIN_CARD))
+        escala = ctk.ScalingTracker.get_widget_scaling(self)
+        return min(MAX_COLUNAS, max(1, largura // round(LARGURA_MIN_CARD * escala)))
 
     def _ao_redimensionar_cards(self, event) -> None:
         """Debounced: evita relayout a cada pixel arrastado ao redimensionar a janela.
@@ -1181,7 +1169,15 @@ class App(ctk.CTk):
 
     def _alternar_tema(self) -> None:
         novo_modo = "Light" if ctk.get_appearance_mode() == "Dark" else "Dark"
+        visiveis = [w for w in self.winfo_children() if isinstance(w, ctk.CTkToplevel) and w.winfo_viewable()]
         ctk.set_appearance_mode(novo_modo)
+        for janela in self.winfo_children():
+            if isinstance(janela, retro_preview.JanelaRetroativa):
+                janela.estilizar_tabela()
+        # No Windows, o CTk oculta a janela principal para redesenhar a barra de
+        # título. Uma janela transiente pode acabar restaurada como "withdrawn".
+        for janela in visiveis:
+            janela.after(50, lambda w=janela: w.deiconify() if w.state() == "withdrawn" else None)
         self.btn_tema.configure(image=icones.icone("sol" if novo_modo == "Dark" else "lua", cor=COR_ICONE_NEUTRO))
 
     def _inserir_todos(self) -> None:

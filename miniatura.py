@@ -6,7 +6,7 @@ from ctypes import wintypes
 import customtkinter as ctk
 
 import icones
-from cores import COR_BORDA_CARD, COR_PRIMARIA, COR_PRIMARIA_CLARA, COR_PRIMARIA_HOVER, COR_TEXTO_SUAVE
+from cores import COR_BORDA_CARD, COR_TEXTO_PRIMARIO, COR_PRIMARIA, COR_PRIMARIA_CLARA, COR_PRIMARIA_HOVER, COR_TEXTO_SUAVE
 from widgets import _janela_flutuante
 
 MARGEM = 12
@@ -77,10 +77,10 @@ class JanelaMiniatura:
         linha = ctk.CTkFrame(self.fundo, fg_color="transparent")
         linha.pack(fill="x", padx=12, pady=(2, 10))
         self.label_tempo = ctk.CTkLabel(linha, text="", font=ctk.CTkFont(size=22, weight="bold"),
-                                        text_color=COR_PRIMARIA)
+                                        text_color=COR_TEXTO_PRIMARIO)
         self.label_tempo.pack(side="left", padx=(0, 12))
         ctk.CTkButton(linha, text="Abrir", width=56, height=28, fg_color="transparent", border_width=1,
-                      border_color=COR_PRIMARIA, text_color=COR_PRIMARIA, hover_color=COR_PRIMARIA_CLARA,
+                      border_color=COR_BORDA_CARD, text_color=COR_TEXTO_PRIMARIO, hover_color=COR_PRIMARIA_CLARA,
                       command=self._abrir_app).pack(side="right", padx=(4, 0))
         self.btn_play_pause = ctk.CTkButton(linha, text="", width=32, height=28, fg_color=COR_PRIMARIA,
                                             hover_color=COR_PRIMARIA_HOVER, command=self._alternar)

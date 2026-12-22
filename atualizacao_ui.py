@@ -7,7 +7,8 @@ import customtkinter as ctk
 
 from atualizador import INTERVALO_MS, ServicoAtualizacao, mensagem_amigavel
 from caminhos import VERSAO
-from cores import COR_PRIMARIA
+from cores import COR_AZUL, COR_BORDA_CARD, COR_FUNDO, COR_PRIMARIA, COR_PRIMARIA_HOVER, COR_TEXTO_PRIMARIO
+from widgets import titulo_dialogo
 from reinicio import ReinicioSeguro
 
 log = logging.getLogger(__name__)
@@ -31,10 +32,11 @@ def atualizar_ao_abrir(servico=None) -> None:
     from tkinter import ttk
     janela = tk.Tk()
     janela.title("Ficha Tempo VLF")
+    janela.configure(bg=COR_FUNDO[0])
     janela.resizable(False, False)
     janela.protocol("WM_DELETE_WINDOW", lambda: None)  # não dá para fechar no meio
-    tk.Label(janela, text=f"Atualizando para a versão {nova.versao}...\n"
-                          "O programa abre sozinho ao terminar.", padx=24, pady=16).pack()
+    tk.Label(janela, bg=COR_AZUL, fg="white", font=("Segoe UI", 11, "bold"), text=f"Atualizando para a versão {nova.versao}...\n"
+                          "O programa abre sozinho ao terminar.", padx=24, pady=16).pack(fill="x", pady=(0, 16))
     barra = ttk.Progressbar(janela, length=320, maximum=100)
     barra.pack(padx=24, pady=(0, 20))
     estado: dict = {"progresso": 0}
@@ -135,8 +137,7 @@ class ControladorAtualizacao:
         janela.minsize(540, 360)
         janela.transient(self.app)
         janela.protocol("WM_DELETE_WINDOW", self._depois)
-        ctk.CTkLabel(janela, text=f"Nova versão {self.nova.versao}",
-                     font=ctk.CTkFont(size=20, weight="bold")).pack(padx=20, pady=(18, 4))
+        titulo_dialogo(janela, f"Nova versão {self.nova.versao}")
         ctk.CTkLabel(janela, text=f"Versão atual: {VERSAO}").pack()
         notas = ctk.CTkTextbox(janela, height=155, wrap="word")
         notas.pack(fill="both", expand=True, padx=20, pady=12)
@@ -149,11 +150,14 @@ class ControladorAtualizacao:
         self.progresso.pack(fill="x", padx=20, pady=8)
         botoes = ctk.CTkFrame(janela, fg_color="transparent")
         botoes.pack(padx=15, pady=(4, 16))
-        self.btn_ignorar = ctk.CTkButton(botoes, text="Ignorar esta versão", width=150, command=self._ignorar)
+        secundario = dict(height=34, fg_color="transparent", border_width=1, border_color=COR_BORDA_CARD,
+                          text_color=COR_TEXTO_PRIMARIO, hover_color=COR_BORDA_CARD)
+        self.btn_ignorar = ctk.CTkButton(botoes, **secundario, text="Ignorar esta versão", width=150, command=self._ignorar)
         self.btn_ignorar.pack(side="left", padx=4)
-        self.btn_depois = ctk.CTkButton(botoes, text="Depois", width=95, command=self._depois)
+        self.btn_depois = ctk.CTkButton(botoes, **secundario, text="Depois", width=95, command=self._depois)
         self.btn_depois.pack(side="left", padx=4)
-        self.btn_acao = ctk.CTkButton(botoes, text="Atualizar", width=190, fg_color=COR_PRIMARIA, command=self._baixar)
+        self.btn_acao = ctk.CTkButton(botoes, text="Atualizar", width=190, height=34,
+                                      fg_color=COR_PRIMARIA, hover_color=COR_PRIMARIA_HOVER, command=self._baixar)
         self.btn_acao.pack(side="left", padx=4)
         if self.nova.baixada:
             self._pronta()
